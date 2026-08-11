@@ -82,6 +82,7 @@
     "coverage": "vitest --coverage"
   },
   "dependencies": {
+    "@smthrs/capability": "0.1.0",
     "@smthrs/jj": "0.1.0",
     "@smthrs/journal": "0.1.0",
     "@smthrs/platform-browser": "0.1.0",
