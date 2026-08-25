@@ -238,9 +238,10 @@ const raceStep = (
 export const make = (): Effect.Effect<
   EngineSubjectService,
   never,
-  Scope.Scope | FlowRuntime.FlowRuntime
+  Crypto.Crypto | Scope.Scope | FlowRuntime.FlowRuntime
 > =>
   Effect.gen(function*() {
+    const crypto = yield* Crypto.Crypto
     const engine = yield* FlowRuntime.FlowRuntime
     const scope = yield* Effect.scope
     const journals = new Map<string, Array<JournalEntryLike>>()
@@ -305,7 +306,10 @@ export const make = (): Effect.Effect<
                 (exit) => settle(executionId, attemptToExecutionResult(executionId, instance, exit))
               )
             })
-          })).pipe(Scope.provide(scope))
+          })).pipe(
+            Scope.provide(scope),
+            Effect.provideService(Crypto.Crypto, crypto)
+          )
         return flow
       })
 
@@ -454,7 +458,7 @@ export const make = (): Effect.Effect<
 export const layer = (): Layer.Layer<
   EngineSubjectService,
   never,
-  FlowRuntime.FlowRuntime
+  Crypto.Crypto | FlowRuntime.FlowRuntime
 > => Layer.effect(EngineSubjectTag)(make())
 
 /**

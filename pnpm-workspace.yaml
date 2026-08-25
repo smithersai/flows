@@ -1,0 +1,9 @@
+packages:
+  - "packages/*"
+
+allowBuilds:
+  dprint: false
+  esbuild: false
+
+linkWorkspacePackages: true
+verifyDepsBeforeRun: false

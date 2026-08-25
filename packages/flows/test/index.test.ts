@@ -86,6 +86,7 @@ const namespacedEnginePackageNames = enginePackageNames
 // the barrel re-exports it, exactly as a new package does.
 const expected = [
   ...new Set([
+    "Canonical",
     ...namespacedEnginePackageNames.map(namespaceName),
     ...Object.keys(FlowPackage)
   ])
@@ -118,10 +119,8 @@ describe("barrel", () => {
     expect(packageNamesForGroup("agent").length).toBeGreaterThan(0)
   })
 
-  it("excludes the smthrs build tooling, and there is some to exclude", () => {
-    // Same guard as the platform bundles above: the tooling group must remain
-    // represented rather than turning its exclusion into a silent no-op.
-    expect(packageNamesForGroup("tooling").sort()).toEqual(["build", "build-cli", "targets"])
+  it("contains no smthrs build tooling", () => {
+    expect(packageNamesForGroup("tooling")).toEqual([])
     expect(expected.filter((name) => name.startsWith("Build"))).toEqual([])
   })
 

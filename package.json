@@ -1,0 +1,19 @@
+{
+  "name": "@smthrs/flows-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Smithers Flow SDK and durable runtime workspace",
+  "license": "MIT",
+  "packageManager": "pnpm@11.21.0",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "lint": "pnpm --workspace-concurrency=2 --recursive --if-present run lint",
+    "check": "pnpm --workspace-concurrency=2 --recursive exec tsc -b tsconfig.json",
+    "test": "pnpm --workspace-concurrency=2 --recursive exec vitest --run --coverage.enabled=false",
+    "build": "pnpm --workspace-concurrency=2 --recursive --if-present run build",
+    "circular": "pnpm --workspace-concurrency=2 --recursive --if-present run circular",
+    "verify": "pnpm run check && pnpm run test && pnpm run build && pnpm run circular"
+  }
+}

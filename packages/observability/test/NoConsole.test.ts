@@ -7,26 +7,6 @@ const PACKAGES_DIR = fileURLToPath(new URL("../..", import.meta.url))
 const CONSOLE_CALL = /console\.(?:log|info|warn|error|debug|trace)\s*\(/
 
 /**
- * The one file whose `console.log` is data rather than a call.
- *
- * `cellPrompt.ts` is the contract a model is taught, and the contract's worked
- * example is JavaScript for a *different* realm: `console.log` is how a cell
- * talks to its next turn, so the example has to spell it. Models imitate the
- * example, so spelling it any other way to satisfy a text match would teach a
- * shape the realm does not have. Nothing in this file calls `console`; the
- * matches are inside a template literal that is shown, never run.
- *
- * The exemption is pinned to a count rather than left open, because a
- * whole-file pass would let a real debugging call into the one file the guard
- * no longer reads. Editing the worked example moves this number, which is the
- * same deliberateness the contract's own digest and token ceiling ask for.
- */
-const TEACHING = "harness/src/internal/cellPrompt.ts"
-
-/** How many `console.*` lines the teaching text is expected to spell. */
-const TEACHING_LINES = 2
-
-/**
  * Source files under every package's `src`. Walked in-process rather than
  * shelled out to ripgrep: a runner without `rg` makes `spawnSync` return
  * `status: null`, which fails this guard with "expected null to be 1" and
@@ -62,7 +42,6 @@ describe("console guard", () => {
     for (const root of packageSourceRoots()) {
       for (const file of sourceFiles(root)) {
         const relative = file.slice(PACKAGES_DIR.length)
-        if (relative === TEACHING) continue
         const source = readFileSync(file, "utf8")
         if (!CONSOLE_CALL.test(source)) continue
         for (const [index, line] of source.split("\n").entries()) {
@@ -71,12 +50,6 @@ describe("console guard", () => {
       }
     }
     expect(offenders).toEqual([])
-  })
-
-  it("holds the teaching file to the console lines its worked example spells", () => {
-    const source = readFileSync(join(PACKAGES_DIR, TEACHING), "utf8")
-    const matched = source.split("\n").filter((line) => CONSOLE_CALL.test(line))
-    expect(matched).toHaveLength(TEACHING_LINES)
   })
 
   it("scans a non-empty set of package sources", () => {

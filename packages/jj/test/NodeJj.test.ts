@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Jj } from "../src/Jj.ts"
+import { isJjError, Jj } from "../src/Jj.ts"
 import * as NodeJj from "../src/node/NodeJj.ts"
 
 const jjInstalled = (() => {
@@ -126,6 +126,7 @@ describe.skipIf(!jjInstalled)("NodeJj", () => {
       const lane = join(repository, "..", `empty-revision-${process.pid}`)
       const error = yield* run(Effect.flip(Effect.flatMap(Jj, (jj) => jj.workspaceAdd("empty", lane, ""))))
 
+      if (!isJjError(error)) throw new Error(`expected JjError, received ${error._tag}`)
       expect(error.code).toBe("invalid_ref")
       expect(error.message).toContain("jj workspaceAdd")
       expect(existsSync(lane)).toBe(false)
