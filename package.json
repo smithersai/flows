@@ -1,5 +1,6 @@
 {
   "name": "@smthrs/flows-workspace",
+  "type": "module",
   "version": "0.1.0",
   "private": true,
   "description": "Smithers Flow SDK and durable runtime workspace",
@@ -14,6 +15,15 @@
     "test": "pnpm --workspace-concurrency=2 --recursive exec vitest --run --coverage.enabled=false",
     "build": "pnpm --workspace-concurrency=2 --recursive --if-present run build",
     "circular": "pnpm --workspace-concurrency=2 --recursive --if-present run circular",
-    "verify": "pnpm run check && pnpm run test && pnpm run build && pnpm run circular"
+    "verify": "pnpm run check && pnpm run test && pnpm run build && pnpm run circular",
+    "docs:build": "vocs build"
+  },
+  "devDependencies": {
+    "mermaid": "11.16.1",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "vite": "8.2.1",
+    "vocs": "2.8.5",
+    "waku": "1.0.0-beta.9"
   }
 }
