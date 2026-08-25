@@ -79,7 +79,7 @@
     "coverage": "vitest --coverage"
   },
   "dependencies": {
-    "@smthrs/canonical": "https://codeload.github.com/smithersai/canonical/tar.gz/f9734e53c18bb9fb979f0d81ae01318518d9fc72",
+    "@smthrs/canonical": "https://codeload.github.com/smithersai/effect-cannonical/tar.gz/c477891262588c2768657456d3520c870ef59e01",
     "@smthrs/database": "0.1.0",
     "effect": "4.0.0-rc.108"
   },

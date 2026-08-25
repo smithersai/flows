@@ -18,7 +18,7 @@ pnpm add @smthrs/flows effect@4.0.0-rc.108
 ```
 
 `@smthrs/canonical` is maintained in its own
-[repository](https://github.com/smithersai/canonical) and is consumed as an
+[repository](https://github.com/smithersai/effect-cannonical) and is consumed as an
 external dependency; there is no workspace copy here.
 
 ## Workspace packages

@@ -127,8 +127,8 @@ importers:
   packages/core:
     dependencies:
       '@smthrs/canonical':
-        specifier: https://codeload.github.com/smithersai/canonical/tar.gz/f9734e53c18bb9fb979f0d81ae01318518d9fc72
-        version: https://codeload.github.com/smithersai/canonical/tar.gz/f9734e53c18bb9fb979f0d81ae01318518d9fc72
+        specifier: https://codeload.github.com/smithersai/effect-cannonical/tar.gz/c477891262588c2768657456d3520c870ef59e01
+        version: https://codeload.github.com/smithersai/effect-cannonical/tar.gz/c477891262588c2768657456d3520c870ef59e01
       '@smthrs/crypto':
         specifier: 0.1.0
         version: link:../crypto
@@ -547,8 +547,8 @@ importers:
         specifier: 0.1.0
         version: link:../artifacts
       '@smthrs/canonical':
-        specifier: https://codeload.github.com/smithersai/canonical/tar.gz/f9734e53c18bb9fb979f0d81ae01318518d9fc72
-        version: https://codeload.github.com/smithersai/canonical/tar.gz/f9734e53c18bb9fb979f0d81ae01318518d9fc72
+        specifier: https://codeload.github.com/smithersai/effect-cannonical/tar.gz/c477891262588c2768657456d3520c870ef59e01
+        version: https://codeload.github.com/smithersai/effect-cannonical/tar.gz/c477891262588c2768657456d3520c870ef59e01
       '@smthrs/capability':
         specifier: 0.1.0
         version: link:../capability
@@ -845,8 +845,8 @@ importers:
   packages/keys:
     dependencies:
       '@smthrs/canonical':
-        specifier: https://codeload.github.com/smithersai/canonical/tar.gz/f9734e53c18bb9fb979f0d81ae01318518d9fc72
-        version: https://codeload.github.com/smithersai/canonical/tar.gz/f9734e53c18bb9fb979f0d81ae01318518d9fc72
+        specifier: https://codeload.github.com/smithersai/effect-cannonical/tar.gz/c477891262588c2768657456d3520c870ef59e01
+        version: https://codeload.github.com/smithersai/effect-cannonical/tar.gz/c477891262588c2768657456d3520c870ef59e01
       '@smthrs/crypto':
         specifier: 0.1.0
         version: link:../crypto
@@ -1375,8 +1375,8 @@ importers:
   packages/step-cache:
     dependencies:
       '@smthrs/canonical':
-        specifier: https://codeload.github.com/smithersai/canonical/tar.gz/f9734e53c18bb9fb979f0d81ae01318518d9fc72
-        version: https://codeload.github.com/smithersai/canonical/tar.gz/f9734e53c18bb9fb979f0d81ae01318518d9fc72
+        specifier: https://codeload.github.com/smithersai/effect-cannonical/tar.gz/c477891262588c2768657456d3520c870ef59e01
+        version: https://codeload.github.com/smithersai/effect-cannonical/tar.gz/c477891262588c2768657456d3520c870ef59e01
       '@smthrs/database':
         specifier: 0.1.0
         version: link:../database
@@ -2575,8 +2575,8 @@ packages:
     resolution: {integrity: sha512-TeheYy0ILzBEI/CO55CP6zJCSdSWeRtGnHy8U8dWSUH4I68iqTsy7HkMktR4xakThc9jotkPQUXT4ITdbV7cHA==}
     engines: {node: '>=18'}
 
-  '@smthrs/canonical@https://codeload.github.com/smithersai/canonical/tar.gz/f9734e53c18bb9fb979f0d81ae01318518d9fc72':
-    resolution: {gitHosted: true, integrity: sha512-T2eEdaPjwtTkf8qtYyV9xNW53dH0RSeOZKJyuaYlcWtJZ2usv19z3gQBwV9QhiEgT//9vnV8w+fRp6hoHe14Rg==, tarball: https://codeload.github.com/smithersai/canonical/tar.gz/f9734e53c18bb9fb979f0d81ae01318518d9fc72}
+  '@smthrs/canonical@https://codeload.github.com/smithersai/effect-cannonical/tar.gz/c477891262588c2768657456d3520c870ef59e01':
+    resolution: {gitHosted: true, integrity: sha512-lf+tQVK9ffmqzJsWGUFKsFnT1Nh0lbMljGYIC//8bUtyeCqFnupUFOKSIwDlIvWrCoecvn/fJxD9VFK/pTkwKw==, tarball: https://codeload.github.com/smithersai/effect-cannonical/tar.gz/c477891262588c2768657456d3520c870ef59e01}
     version: 0.1.0
     engines: {node: '>=22.19.0'}
 
@@ -5274,7 +5274,7 @@ snapshots:
 
   '@sindresorhus/base62@1.0.0': {}
 
-  '@smthrs/canonical@https://codeload.github.com/smithersai/canonical/tar.gz/f9734e53c18bb9fb979f0d81ae01318518d9fc72':
+  '@smthrs/canonical@https://codeload.github.com/smithersai/effect-cannonical/tar.gz/c477891262588c2768657456d3520c870ef59e01':
     dependencies:
       effect: 4.0.0-rc.108
 
