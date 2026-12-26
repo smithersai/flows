@@ -376,6 +376,6 @@ RetryPolicy.isNonRetryable(policy, new Error("x"))
 // yields RetryPolicy.RetryAttemptsExhausted.
 ```
 
-See the [engine reference](../../docs/reference/engine.md),
-[failure and retry](../../docs/concepts/failure-and-retry.md), and
-[step keys](../../docs/concepts/step-keys.md).
+See the [engine reference](../../docs/pages/api/engine.md),
+[failure and retry](../../docs/pages/internals.md#retry-origins), and
+[step keys](../../docs/pages/data-structures.md#step-keys).
