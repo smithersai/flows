@@ -224,7 +224,8 @@ A package root exports contracts. A platform implementation lives under a subpat
 | `@smthrs/sync` | yes | yes | protocol and client and server over RPC |
 | `@smthrs/time-travel` | yes | yes | frames, replay, fork, rewind, compensation, recovery |
 | `@smthrs/observability` | yes | yes | OTLP logs, metrics, and traces layers over Effect's `HttpClient`; the fetch variant binds the host's global `fetch` |
-| `@smthrs/flows` | yes | yes | re-exports every engine package |
+| `@smthrs/flows` | yes | yes | re-exports the engine packages |
+| `@smthrs/flows/NodeRuntime` | no | yes | opens SQLite through `NodeDatabase` |
 
 Twenty-three entry points bundle for the browser.
 
