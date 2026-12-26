@@ -46,5 +46,5 @@ const program = Effect.gen(function*() {
 Effect.runPromise(program)
 ```
 
-See the [sandbox reference](../../docs/reference/sandbox.md) and the
-[kernel reference](../../docs/reference/kernel.md).
+See the [sandbox reference](../../docs/pages/api/sandbox.md) and the
+[kernel reference](../../docs/pages/api/kernel.md).
