@@ -1,8 +1,8 @@
 # Browser support
 
-Browser support is a hard requirement of this repository, and it is met the only way an Effect codebase can meet it: **host access goes through a layer**, so a module that only depends on contracts never resolves a `node:` built-in. This page states exactly which entry points honour that today, which do not, and what proves it.
+Host access goes through a layer. Packages that expose contracts can then bundle without resolving Node built-ins.
 
-Nothing here is a claim about what *should* bundle. Every row is executed by `scripts/browser-check.mjs` — `pnpm run browser` locally, one step in [CI](../../.github/workflows/ci.yml) — which bundles each entry point with esbuild's `platform: "browser"`.
+After installing workspace dependencies, run `pnpm run browser` at the repository root. The [check](../../scripts/browser-check.mjs) uses esbuild with `platform: "browser"` and reports each entry point. Expect **23 browser and 11 Node-only entry points**. [CI](../../.github/workflows/ci.yml) runs the same check through `pnpm run verify`.
 
 ## Browser entry points
 
@@ -31,7 +31,6 @@ These bundle for the browser. A resolution error in any of them fails the build.
 | `@smthrs/flows` | The barrel. It re-exports every engine package, so it bundles exactly when they all do |
 | `@smthrs/sync` | Read-only journal sync and branch protocols |
 | `@smthrs/capability` | Capability grants and the linear glob matcher that authorizes them |
-| `@smthrs/chain` | The chain contracts and their in-memory journal stand-in |
 | `@smthrs/observability` | Structured logging and metrics over Effect's own tags, with no exporter wired |
 | `@smthrs/time-travel` | Frames, replay, fork, rewind, compensation, and recovery |
 
@@ -47,6 +46,7 @@ These are Node-only, deliberately. The gate asserts each one *still* fails to bu
 | `@smthrs/jj/node/NodeJj`, `@smthrs/jj/bun/BunJj` | `node:child_process`; the jj CLI is spawned with argv and never a shell string |
 | `@smthrs/kernel/test/TestHost` | `effect/testing`'s `TestClock` imports `node:assert`, so the deterministic host is Node-only even though its own adapters are pure |
 | `@smthrs/database/node/NodeDatabase` | `node:sqlite` through `@effect/sql-sqlite-node` |
+| `@smthrs/database/test/TestDatabase`, `@smthrs/journal/test/TestJournal`, `@smthrs/run-store/test/TestRunStore`, `@smthrs/step-cache/test/TestCacheStore` | In-memory test layers open SQLite through `NodeDatabase` |
 | `@smthrs/flows/NodeRuntime` | The supported production composition: it opens a Node SQLite file and closes over a Node scope |
 
 ## The rule this encodes
