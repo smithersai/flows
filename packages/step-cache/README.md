@@ -57,3 +57,22 @@ const program = Effect.gen(function*() {
 ```
 
 See the [step keys concept](../../docs/pages/data-structures.md#step-keys).
+
+## Verify the Node entry points
+
+From the workspace root, after installing dependencies, run the artifact test.
+
+```sh
+pnpm --dir packages/step-cache exec vitest run test/Artifacts.test.ts --coverage.enabled=false
+```
+
+The test builds the package and loads the ESM and CommonJS files in separate
+Node processes. Both should preserve the same service and error constructors
+across entry points and encode `{ b: 2, a: 1 }` as `{"a":1,"b":2}`.
+
+Node cannot load TypeScript from `node_modules`. The workspace uses a
+[pnpm patch](../../patches/@smthrs__canonical@0.1.0.patch) for the pinned
+serializer source archive. If the artifact test reports a missing JavaScript
+entry, reinstall from the repository root with `pnpm install --frozen-lockfile
+--ignore-scripts`. The patch applies to this checkout. An application that
+consumes the source archive separately needs a compiled serializer too.

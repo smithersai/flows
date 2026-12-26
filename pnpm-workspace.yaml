@@ -6,4 +6,6 @@ allowBuilds:
   esbuild: false
 
 linkWorkspacePackages: true
+patchedDependencies:
+  '@smthrs/canonical@0.1.0': patches/@smthrs__canonical@0.1.0.patch
 verifyDepsBeforeRun: false

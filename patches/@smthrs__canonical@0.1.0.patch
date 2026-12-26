@@ -1,0 +1,124 @@
+diff --git a/dist/esm/runtime.js b/dist/esm/runtime.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..096cb8911f2254878a69d4097ff6a46b189fe7e3
+--- /dev/null
++++ b/dist/esm/runtime.js
+@@ -0,0 +1,96 @@
++// change/src/Canonical.ts
++import * as Effect from "effect/Effect";
++import * as Schema from "effect/Schema";
++import * as SchemaGetter from "effect/SchemaGetter";
++import * as SchemaIssue from "effect/SchemaIssue";
++
++// change/src/internal/canonicalize.ts
++var hasToJson = (value) => "toJSON" in value && typeof value.toJSON === "function";
++var assertWellFormed = (value) => {
++  for (let index = 0; index < value.length; index++) {
++    const code = value.charCodeAt(index);
++    if (code >= 55296 && code <= 56319) {
++      const next = value.charCodeAt(index + 1);
++      if (index + 1 >= value.length || next < 56320 || next > 57343) {
++        throw new TypeError("Lone surrogate is not allowed");
++      }
++      index++;
++    } else if (code >= 56320 && code <= 57343) {
++      throw new TypeError("Lone surrogate is not allowed");
++    }
++  }
++  return value;
++};
++var serialize = (value, ancestors) => {
++  if (typeof value === "number" && Number.isNaN(value)) {
++    throw new TypeError("NaN is not allowed");
++  }
++  if (typeof value === "number" && !Number.isFinite(value)) {
++    throw new TypeError("Infinity is not allowed");
++  }
++  if (typeof value === "string") {
++    return JSON.stringify(assertWellFormed(value));
++  }
++  if (value === null || typeof value !== "object") {
++    return JSON.stringify(value);
++  }
++  if (ancestors.has(value)) {
++    throw new TypeError("Circular reference detected");
++  }
++  ancestors.add(value);
++  try {
++    if (hasToJson(value)) {
++      return serialize(value.toJSON(), ancestors);
++    }
++    if (Array.isArray(value)) {
++      const items = value.map(
++        (item) => item === void 0 || typeof item === "symbol" ? "null" : serialize(item, ancestors)
++      );
++      return `[${items.join(",")}]`;
++    }
++    const record = value;
++    const members = Object.keys(record).sort().flatMap((key) => {
++      const member = record[key];
++      if (member === void 0 || typeof member === "symbol") {
++        return [];
++      }
++      return [`${JSON.stringify(assertWellFormed(key))}:${serialize(member, ancestors)}`];
++    });
++    return `{${members.join(",")}}`;
++  } finally {
++    ancestors.delete(value);
++  }
++};
++var canonicalize = (value) => serialize(value, /* @__PURE__ */ new WeakSet());
++
++// change/src/Canonical.ts
++var CanonicalString = Schema.String.pipe(
++  Schema.brand("@smthrs/canonical/Canonical")
++);
++var Canonical = Schema.Unknown.pipe(
++  Schema.decodeTo(CanonicalString, {
++    decode: SchemaGetter.transformOrFail(
++      (value, parseOptions) => Effect.try({
++        try: () => {
++          const result = canonicalize(value);
++          if (result === void 0) {
++            throw new TypeError("The value is not valid JSON");
++          }
++          JSON.parse(result);
++          return result;
++        },
++        catch: (cause) => new SchemaIssue.InvalidValue(
++          { message: cause instanceof Error ? cause.message : String(cause) },
++          value,
++          parseOptions
++        )
++      })
++    ),
++    encode: SchemaGetter.transform(
++      (document) => JSON.parse(document)
++    )
++  })
++);
++export {
++  Canonical
++};
+diff --git a/package.json b/package.json
+index e7fd73b9339124108bbcd22ede4e9dab6d371108..4069d190cf45609bc6748f2082a38557a319c860 100644
+--- a/package.json
++++ b/package.json
+@@ -22,7 +22,16 @@
+   "sideEffects": [],
+   "exports": {
+     "./package.json": "./package.json",
+-    ".": "./src/index.ts",
++    ".": {
++      "types": "./src/index.ts",
++      "node": "./dist/esm/runtime.js",
++      "default": "./src/index.ts"
++    },
++    "./Canonical": {
++      "types": "./src/Canonical.ts",
++      "node": "./dist/esm/runtime.js",
++      "default": "./src/Canonical.ts"
++    },
+     "./*": "./src/*.ts"
+   },
+   "files": [
