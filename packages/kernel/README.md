@@ -81,6 +81,6 @@ decorator composes Effect's `followRedirects` _above_ the grant check: every
 hop is rechecked, and platform bundles hand over a client that never follows a
 redirect on its own.
 
-See the [kernel reference](../../docs/reference/kernel.md),
-[host and capability concepts](../../docs/concepts/hosts-and-capabilities.md), and
-[step keys](../../docs/concepts/step-keys.md).
+See the [kernel reference](../../docs/pages/api/kernel.md),
+[host and capability concepts](../../docs/pages/api/kernel.md#hostservices), and
+[step keys](../../docs/pages/data-structures.md#step-keys).
