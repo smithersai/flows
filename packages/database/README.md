@@ -71,4 +71,4 @@ transaction policy that must live at one boundary:
   store logic never branches on driver-specific codes.
 
 See the [database reference](../../docs/reference/database.md) and
-[journal concepts](../../docs/concepts/journal.md).
+[journal concepts](../../docs/pages/architecture.md#what-is-authoritative).
