@@ -14,9 +14,17 @@ owns canonical serialization, and [`@smthrs/crypto`](../crypto/README.md)
 owns the injected hashing operation. Consumers should treat keys as opaque
 identifiers and should not attempt to recover the input from them.
 
+For this revision use Node.js 22.19 or later and pnpm 11.21.0. From the
+repository root, install the locked workspace and enter the package.
+
 ```sh
-pnpm add @smthrs/keys
+pnpm install --frozen-lockfile --ignore-scripts
+cd packages/keys
 ```
+
+This Node example uses `effect` and `@effect/platform-node`, both at
+`4.0.0-rc.108`. If you move the example into a consumer, add both as
+direct dependencies. The adapter is a development dependency here.
 
 ```ts
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
@@ -27,7 +35,7 @@ const key = Effect.runSync(
   Schema.decodeUnknownEffect(Key)({ operation: "compile", version: 1 })
     .pipe(Effect.provide(NodeCrypto.layer))
 )
-// "key1_<64 lowercase hex>"
+console.log(key) // key1_ followed by 64 lowercase hex digits
 ```
 
 See the [keys reference](../../docs/pages/api/keys.md).

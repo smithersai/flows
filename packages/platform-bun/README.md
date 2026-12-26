@@ -2,11 +2,21 @@
 
 The Bun Host bundle for `flows`.
 
-`@effect/platform-bun` re-exports the `@effect/platform-node` filesystem and
-child-process spawner unchanged and ships Effect's fetch-backed `HttpClient`,
-so this package adds no implementation of its own: it composes the complete
-closed five-tag Host surface, including the Bun `Jj` adapter from
-`@smthrs/jj`.
+`BunHost.layer` combines the filesystem, path, child-process, HTTP and
+Jujutsu services. It uses the same atomic filesystem adapter as the Node
+host. The Jujutsu service comes from `@smthrs/jj`.
+
+For this revision use Node.js 22.19 or later and pnpm 11.21.0. From the
+repository root, install the locked workspace and enter the package.
+
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+cd packages/platform-bun
+```
+
+The example uses `effect@4.0.0-rc.108` and runs `git status --short`.
+Run it inside a Git working tree with Git on your `PATH`. A clean tree
+prints no file names.
 
 ```ts
 import { BunHost } from "@smthrs/platform-bun"
@@ -19,7 +29,7 @@ const program = Effect.gen(function*() {
   return yield* spawner.string(ChildProcess.make("git", ["status", "--short"]))
 })
 
-Effect.runPromise(Effect.provide(program, BunHost.layer))
+console.log(await Effect.runPromise(Effect.provide(program, BunHost.layer)))
 ```
 
 There is no shell service. Running a command is Effect's `ChildProcess` /
@@ -38,16 +48,13 @@ behind the capability kernel's back. Bun does **not** depend on
 | Module          | What it provides                                                                                                |
 | --------------- | --------------------------------------------------------------------------------------------------------------- |
 | `BunHost`       | The complete closed Host bundle, plus `layer`; re-exports Effect's `BunChildProcessSpawner` and `BunHttpClient` |
-| `BunFileSystem` | Bun's `FileSystem`, which is Effect's Node implementation                                                       |
+| `BunFileSystem` | Effect filesystem backed by the Node host's atomic adapter |
 
-**No atomic filesystem adapter yet.** `BunFileSystem.layer` is the raw
-`@effect/platform-node` filesystem, so it carries no descriptor-relative,
-no-follow extension. Under `@smthrs/kernel`'s `FileSystem.layer` every
-path operation therefore fails closed with a typed `PermissionDenied` instead
-of performing a check-then-path operation that a symlink swap could redirect.
-`@smthrs/platform-node`'s `AtomicFileSystem.layer` is the adapter Bun
-needs; wiring it here is tracked work, not a supported configuration today.
+[`BunFileSystem.layer`](src/BunFileSystem.ts) delegates to
+`@smthrs/platform-node/AtomicFileSystem`. The [host test](test/index.test.ts)
+checks that the resulting filesystem exposes the kernel's atomic extension.
+Read the [Node host requirements](../platform-node/README.md) for the POSIX
+and Python prerequisites and behavior on unsupported hosts.
 
-**Node-only by construction.** The bundle falls back to the
-`@effect/platform-node` adapters off Bun and resolves `node:` built-ins;
-`scripts/browser-check.mjs` at the repository root pins that.
+This bundle resolves Node built-ins. The repository's
+[browser check](../../scripts/browser-check.mjs) checks that boundary.

@@ -4,8 +4,12 @@ Jujutsu version control as a portable Effect host service. `flows` snapshots the
 working copy around every step, so jj is host access — it goes through a layer
 like the filesystem does, not through an ad-hoc `spawn`.
 
+For this revision use Node.js 22.19 or later and pnpm 11.21.0. From the
+repository root, install the locked workspace and enter the package.
+
 ```sh
-pnpm add @smthrs/jj
+pnpm install --frozen-lockfile --ignore-scripts
+cd packages/jj
 ```
 
 ## Entry points
@@ -36,6 +40,11 @@ importing the contract never resolves a `node:` built-in.
 | `BrowserJj.layer`                   | jj-lib compiled to `wasm32-wasip1`, run over a virtual filesystem.       |
 | `BrowserJj.layerUnsupported`        | The fallback for hosts that ship no wasm module — fails `not_installed`. |
 
+The Node adapter spawns the `jj` executable. Check `jj --version` on your
+`PATH` and start in a Jujutsu working copy. This example prints its status.
+The [snapshot implementation](src/node/NodeJj.ts) also describes the current
+change and creates a new one, so try snapshots in a disposable repository.
+
 ```ts
 import { Jj } from "@smthrs/jj"
 import * as NodeJj from "@smthrs/jj/node/NodeJj"
@@ -43,10 +52,10 @@ import { Effect } from "effect"
 
 const program = Effect.gen(function*() {
   const jj = yield* Jj
-  return yield* jj.snapshot("before the step")
+  return yield* jj.status()
 }).pipe(Effect.provide(NodeJj.layer))
 
-Effect.runPromise(program)
+console.log(await Effect.runPromise(program))
 ```
 
 The tag key and the error `_tag` are durable identity: step keys digest the
@@ -82,7 +91,7 @@ const wasm = await WebAssembly.compileStreaming(fetch(wasmUrl))
 
 const program = Effect.gen(function*() {
   const jj = yield* Jj
-  return yield* jj.snapshot("before the step")
+  return yield* jj.status()
 }).pipe(Effect.provide(BrowserJj.layer({ fs, wasm })))
 ```
 

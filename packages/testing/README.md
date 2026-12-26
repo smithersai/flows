@@ -2,8 +2,12 @@
 
 Testing and conformance library for flows. It provides layered engine and model doubles, pure plan and journal assertions, restart and parity suites, Vitest adapters, and deterministic score gates.
 
+For this revision use Node.js 22.19 or later and pnpm 11.21.0. From the
+repository root, install the locked workspace and enter the package.
+
 ```sh
-npm install @smthrs/testing
+pnpm install --frozen-lockfile --ignore-scripts
+cd packages/testing
 ```
 
 ## Public API
@@ -36,14 +40,31 @@ The root entry point exports these namespaces; each is also importable from `@sm
 | `pins/Race`         | `cases`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Exposes durable-race conformance cases as a direct public subpath.              |
 | `pins/Replay`       | `cases`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Exposes deterministic replay and suspension cases as a direct public subpath.   |
 
+## Run a first test
+
+Save this as `test/First.test.ts` in the package. This workspace provides
+`effect@4.0.0-rc.108` and Vitest 4.1.9. A separate runner must supply the
+Vitest peer dependency (`^4.1.0`).
+
 ```ts
-import { Conformance, EngineSubject, TestLayers, Vitest } from "@smthrs/testing"
+import { EngineSubject, TestLayers, Vitest } from "@smthrs/testing"
 import { Effect } from "effect"
 
-const test = Vitest.testEffect(TestLayers.unit(engineLayer))
-for (const testCase of Conformance.suite()) {
-  test.effect(testCase.name, () => Effect.flatMap(EngineSubject.EngineSubject, testCase.run))
-}
+const test = Vitest.testEffect(TestLayers.unit(EngineSubject.layerNoop()))
+test.effect("provides the placeholder engine", () =>
+  Effect.gen(function*() {
+    const engine = yield* EngineSubject.EngineSubject
+    Vitest.expect(engine.name).toBe("unavailable")
+  }))
 ```
+
+```sh
+pnpm exec vitest run test/First.test.ts --coverage.enabled=false
+```
+
+Expect one passing test. This checks the layer wiring. To exercise a real
+engine, replace the placeholder with your adapter before running
+`Conformance.suite()`. The [Vitest tests](test/Vitest.test.ts) also check
+the journal, virtual clock and child-process service.
 
 `@smthrs/testing/package.json` is also exported. `internal/*` and nested `*/index` subpaths are not public.

@@ -5,8 +5,12 @@ shared write policy (`DurableWriter`), normalized database failures, and
 Node/in-memory SQLite client layers; queries go through Effect's own
 `SqlClient` service, and journal schema and queries stay in `@smthrs/journal`.
 
+For this revision use Node.js 22.19 or later and pnpm 11.21.0. From the
+repository root, install the locked workspace and enter the package.
+
 ```sh
-pnpm add @smthrs/database
+pnpm install --frozen-lockfile --ignore-scripts
+cd packages/database
 ```
 
 ## Public API
@@ -17,13 +21,20 @@ under explicit subpaths.
 
 | Import                               | Public exports                                                                                                                                                                                                                                                                                         |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `@smthrs/database`                   | `DurableWriter` and `Service` expose transaction-scoped `write(effect)`. `DatabaseErrorCode`, `DatabaseError`, and `fromSqlError` normalize driver failures. `make` builds over a SQL client; `layer` composes over the context's `SqlClient`; `makeNoop` and `layerNoop` provide an unsupported stub. |
+| `@smthrs/database`                   | The `DurableWriter` namespace contains the service tag and `Service` interface for transaction-scoped `write(effect)`. `DatabaseErrorCode`, `DatabaseError`, and `fromSqlError` normalize driver failures. `make` builds over a SQL client. `layer` reads the context's `SqlClient`. `makeNoop` and `layerNoop` provide an unsupported stub. |
 | `@smthrs/database/node/NodeDatabase` | **Node only.** `NodeDatabaseOptions` configures the SQLite connection; `layer(options)` provides Effect's `SqlClient`.                                                                                                                                                                                 |
 | `@smthrs/database/test/TestDatabase` | **Node only.** `layer` provides the production Node client and the writer over a fresh `:memory:` database.                                                                                                                                                                                            |
+
+Two more namespaces are exported at the root. [`DatabaseMetrics`](src/DatabaseMetrics.ts)
+exposes `writeRetries`. [`Migrations`](src/Migrations.ts) provides the migration
+set type, loader, runner and layer.
 
 Any Effect `SqlClient` works underneath `DurableWriter.layer()`, so a browser or
 Postgres client gets the same normalized errors and write retry — see
 [browser support](../../docs/architecture/browser-support.md).
+
+The example opens an in-memory SQLite database. It uses `effect@4.0.0-rc.108`
+and the Node driver installed with this package. Look for a row with `value` equal to 1.
 
 ```ts
 import { DurableWriter } from "@smthrs/database"
@@ -36,10 +47,10 @@ const program = Effect.gen(function*() {
   const writer = yield* DurableWriter.DurableWriter
   return yield* writer.write(sql`SELECT 1 AS value`)
 }).pipe(Effect.provide(
-  Layer.provideMerge(DurableWriter.layer(), NodeDatabase.layer({ filename: "flows.db" }))
+  Layer.provideMerge(DurableWriter.layer(), NodeDatabase.layer({ filename: ":memory:" }))
 ))
 
-Effect.runPromise(program)
+console.log(await Effect.runPromise(program))
 ```
 
 SQLite busy, locked, I/O, and lock-timeout writes are retried. Constraints,

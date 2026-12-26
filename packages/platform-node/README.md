@@ -7,6 +7,18 @@ The Node.js Host bundle for `flows`.
 the complete closed five-tag Host surface, including the Node `Jj` adapter from
 `@smthrs/jj` and the atomic filesystem adapter described below.
 
+For this revision use Node.js 22.19 or later and pnpm 11.21.0. From the
+repository root, install the locked workspace and enter the package.
+
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+cd packages/platform-node
+```
+
+The example uses `effect@4.0.0-rc.108` and runs `git status --short`.
+Run it inside a Git working tree with Git on your `PATH`. A clean tree
+prints no file names.
+
 ```ts
 import { NodeHost } from "@smthrs/platform-node"
 import { Effect } from "effect"
@@ -18,7 +30,7 @@ const program = Effect.gen(function*() {
   return yield* spawner.string(ChildProcess.make("git", ["status", "--short"]))
 })
 
-Effect.runPromise(Effect.provide(program, NodeHost.layer))
+console.log(await Effect.runPromise(Effect.provide(program, NodeHost.layer)))
 ```
 
 There is no shell service. Running a command is Effect's `ChildProcess` /
