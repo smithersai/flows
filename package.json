@@ -10,12 +10,13 @@
     "node": ">=22.19.0"
   },
   "scripts": {
+    "browser": "node scripts/browser-check.mjs",
     "lint": "pnpm --workspace-concurrency=2 --recursive --if-present run lint",
     "check": "pnpm --workspace-concurrency=2 --recursive exec tsc -b tsconfig.json",
     "test": "pnpm --workspace-concurrency=2 --recursive exec vitest --run --coverage.enabled=false",
     "build": "pnpm --workspace-concurrency=2 --recursive --if-present run build",
     "circular": "pnpm --workspace-concurrency=2 --recursive --if-present run circular",
-    "verify": "pnpm run check && pnpm run test && pnpm run build && pnpm run circular",
+    "verify": "pnpm run check && pnpm run test && pnpm run build && pnpm run circular && pnpm run browser",
     "docs:build": "vocs build"
   },
   "devDependencies": {
