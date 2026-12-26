@@ -1,33 +1,65 @@
 ---
-description: "Eleven runnable programs under examples/src, each paired with a test that runs it against the real packages."
+description: "Run a durable workflow against SQLite and see it resume after a restart."
 ---
 
 # Examples
 
-Eleven programs under `examples/src`, each one paired with a test under `examples/test` that runs it against the real packages. Nothing in this directory is mocked: the durable examples open a real SQLite file, the host example spawns a real process, and the browser example is bundled by a real bundler.
+Run the following from the repository root with Node.js 22.19 or later and the
+pnpm version pinned in `package.json`.
 
 ```sh
-pnpm install
-pnpm run test:examples
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm --dir packages/flows exec vitest run test/NodeRuntime.test.ts test/e2e-authoring.test.ts --coverage.enabled=false
 ```
 
-The suite is a gate, so a snippet that stops compiling or stops producing the documented answer fails the build rather than drifting quietly.
+Both suites use SQLite and local fixtures. They need no model account or remote
+database. The coverage flag is for this focused run because the package sets
+thresholds over its entire source tree.
 
-## The programs
+## Resume a parked run
+
+Follow the [Node runtime test](https://github.com/smithersai/flows/blob/main/packages/flows/test/NodeRuntime.test.ts).
+It opens the same temporary database in three scopes.
+
+1. Register the flows, complete one run and pause another for approval.
+2. Reopen the database and complete the approval without registering its flow.
+   The waiting run must stay parked.
+3. Register the flow again. Its pending wake should now complete the run
+   without another approval.
+
+If a run stays parked, first check that each scope opens the same database
+file and that the final scope registers the waiting flow. The
+[Node runtime](https://github.com/smithersai/flows/blob/main/packages/flows/src/NodeRuntime.ts)
+runs migrations before registration.
+
+## Replay a loop after interruption
+
+The [authoring suite](https://github.com/smithersai/flows/blob/main/packages/flows/test/e2e-authoring.test.ts)
+builds a loop from an action and a flow. Read the first-round exit case, then
+the interrupted worker case. On recovery the driver resumes the unfinished
+round and leaves settled work alone. The same suite shows how a round budget
+stops a loop that has yet to reach its target.
+
+## Earlier standalone programs
+
+The [prototype workspace](https://github.com/smithersai/flows-proto/tree/67e52446e85bbf52f425d815b082dcdc096b5125/examples)
+contains the original examples and their test harness. The programs below
+use that workspace's packages, including its separate agent packages.
+Use the two suites above for the extracted runtime in this repository.
 
 | File | Shows | The assertion that matters |
 | --- | --- | --- |
-| [`01-define-and-run.ts`](https://github.com/smithersai/flows/blob/main/examples/src/01-define-and-run.ts) | the shortest complete program: `Action.make` and its `toLayer`, a `Flow.make` body that names it, `Interpreter.layer`, `FlowEngine.layerMemory` | the flow returns `Hello, Ada.` |
-| [`02-run-durably.ts`](https://github.com/smithersai/flows/blob/main/examples/src/02-run-durably.ts) | the same flow body on `EngineStore` over SQLite, then reading the journal it wrote | the run produces its result and the journal holds lifecycle entries |
-| [`03-crash-and-resume.ts`](https://github.com/smithersai/flows/blob/main/examples/src/03-crash-and-resume.ts) | suspending on a `DurableDeferred`, dropping the engine, and resuming from durable state | the suspended step's implementation runs more than once and the sealed action in front of the suspension dispatches exactly once |
-| [`04-retry-policy.ts`](https://github.com/smithersai/flows/blob/main/examples/src/04-retry-policy.ts) | `RetryPolicy` as inspectable data, and `Action.retry` as the runtime side | the ladder is `[100, 200, 400, null]`, a non-retryable tag gives up, and the flaky action succeeds on dispatch three |
-| [`05-time-travel-fork.ts`](https://github.com/smithersai/flows/blob/main/examples/src/05-time-travel-fork.ts) | `TimeTravel.fork` at a position, copying executable state and attempts into a new run | the fork returns the parent's answer with one total dispatch, because the sealed cache key replays |
-| [`06-time-travel-rewind.ts`](https://github.com/smithersai/flows/blob/main/examples/src/06-time-travel-rewind.ts) | `TimeTravel.inspect` folding entries at a frame, and `TimeTravel.rewind` truncating the suffix | the derived total is the value at the frame, the suffix past it is archived, fewer entries remain than the run wrote, and the audit completes |
-| [`07-sync-follower.ts`](https://github.com/smithersai/flows/blob/main/examples/src/07-sync-follower.ts) | a follower catching up on durable history and then following live commits | the first two entries are history and the third arrived after the subscription opened |
-| [`08-host-adapters.ts`](https://github.com/smithersai/flows/blob/main/examples/src/08-host-adapters.ts) | one adapter-neutral program run on `TestHost` and on `NodeHost` | the scripted shell and the real spawned process both answer |
-| [`09-browser-use.ts`](https://github.com/smithersai/flows/blob/main/examples/src/09-browser-use.ts) | importing only browser-safe entry points | the program runs, and esbuild bundles the file with `platform: "browser"` |
-| [`10-telemetry-export.ts`](https://github.com/smithersai/flows/blob/main/examples/src/10-telemetry-export.ts) | adding `Otlp.layerFetch` to the durable composition from `02`, then reading the run three ways: the OTLP export, the journal, and a tagged metric view | the collector receives spans from the flow lifecycle down to `sql.execute`, the journal holds the lifecycle events, and `EngineStoreMetrics.dispatch.Success` reads `1` |
-| [`11-agent-step.ts`](https://github.com/smithersai/flows/blob/main/examples/src/11-agent-step.ts) | `@smthrs/agent/AgentAction`'s `make`: a model-backed step with a declared output schema, chained into a second one, against a model supplied by a scripted `SeatResolver` | the research step's answer decodes to `{ summary, keyPoints }` and the article step returns `wordCount` `12` |
+| [`01-define-and-run.ts`](https://github.com/smithersai/flows-proto/blob/67e52446e85bbf52f425d815b082dcdc096b5125/examples/src/01-define-and-run.ts) | the shortest complete program: `Action.make` and its `toLayer`, a `Flow.make` body that names it, `Interpreter.layer`, `FlowEngine.layerMemory` | the flow returns `Hello, Ada.` |
+| [`02-run-durably.ts`](https://github.com/smithersai/flows-proto/blob/67e52446e85bbf52f425d815b082dcdc096b5125/examples/src/02-run-durably.ts) | the same flow body on `EngineStore` over SQLite, then reading the journal it wrote | the run produces its result and the journal holds lifecycle entries |
+| [`03-crash-and-resume.ts`](https://github.com/smithersai/flows-proto/blob/67e52446e85bbf52f425d815b082dcdc096b5125/examples/src/03-crash-and-resume.ts) | suspending on a `DurableDeferred`, dropping the engine, and resuming from durable state | the suspended step's implementation runs more than once and the sealed action in front of the suspension dispatches exactly once |
+| [`04-retry-policy.ts`](https://github.com/smithersai/flows-proto/blob/67e52446e85bbf52f425d815b082dcdc096b5125/examples/src/04-retry-policy.ts) | `RetryPolicy` as inspectable data, and `Action.retry` as the runtime side | the ladder is `[100, 200, 400, null]`, a non-retryable tag gives up, and the flaky action succeeds on dispatch three |
+| [`05-time-travel-fork.ts`](https://github.com/smithersai/flows-proto/blob/67e52446e85bbf52f425d815b082dcdc096b5125/examples/src/05-time-travel-fork.ts) | `TimeTravel.fork` at a position, copying executable state and attempts into a new run | the fork returns the parent's answer with one total dispatch, because the sealed cache key replays |
+| [`06-time-travel-rewind.ts`](https://github.com/smithersai/flows-proto/blob/67e52446e85bbf52f425d815b082dcdc096b5125/examples/src/06-time-travel-rewind.ts) | `TimeTravel.inspect` folding entries at a frame, and `TimeTravel.rewind` truncating the suffix | the derived total is the value at the frame, the suffix past it is archived, fewer entries remain than the run wrote, and the audit completes |
+| [`07-sync-follower.ts`](https://github.com/smithersai/flows-proto/blob/67e52446e85bbf52f425d815b082dcdc096b5125/examples/src/07-sync-follower.ts) | a follower catching up on durable history and then following live commits | the first two entries are history and the third arrived after the subscription opened |
+| [`08-host-adapters.ts`](https://github.com/smithersai/flows-proto/blob/67e52446e85bbf52f425d815b082dcdc096b5125/examples/src/08-host-adapters.ts) | one adapter-neutral program run on `TestHost` and on `NodeHost` | the scripted shell and the real spawned process both answer |
+| [`09-browser-use.ts`](https://github.com/smithersai/flows-proto/blob/67e52446e85bbf52f425d815b082dcdc096b5125/examples/src/09-browser-use.ts) | importing only browser-safe entry points | the program runs, and esbuild bundles the file with `platform: "browser"` |
+| [`10-telemetry-export.ts`](https://github.com/smithersai/flows-proto/blob/67e52446e85bbf52f425d815b082dcdc096b5125/examples/src/10-telemetry-export.ts) | adding `Otlp.layerFetch` to the durable composition from `02`, then reading the run three ways: the OTLP export, the journal, and a tagged metric view | the collector receives spans from the flow lifecycle down to `sql.execute`, the journal holds the lifecycle events, and `EngineStoreMetrics.dispatch.Success` reads `1` |
+| [`11-agent-step.ts`](https://github.com/smithersai/flows-proto/blob/67e52446e85bbf52f425d815b082dcdc096b5125/examples/src/11-agent-step.ts) | `@smthrs/agent/AgentAction`'s `make`: a model-backed step with a declared output schema, chained into a second one, against a model supplied by a scripted `SeatResolver` | the research step's answer decodes to `{ summary, keyPoints }` and the article step returns `wordCount` `12` |
 
 ## Reading them in order
 
