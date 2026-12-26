@@ -75,9 +75,10 @@ verification and `ActionPersistence` never publishes it. Compose
 `WorkspaceSandbox.layerFileSystem()` and the body runs inside an isolated
 workspace instead — seeded with exactly its declared read set, diffed whole at
 settlement, copied back as a compare-and-set on every pre-image — and its
-result becomes eligible for the shared cross-run cache. `examples/src/durable-layer.ts`
-is that composition; `docs/concepts/hosts-and-capabilities.md` explains why the
-transaction is not a security boundary.
+result becomes eligible for the shared cross-run cache. The
+[sandboxed action test](test/SandboxedAction.test.ts) shows this composition.
+The [workspace transaction](src/WorkspaceSandbox.ts) tracks filesystem
+changes. Run untrusted code in a separate isolation boundary.
 
 `RunStore`, `AttemptStore`, `CacheStore`, and `DurableEngineState` are the
 executable authorities today. Every lifecycle event is written with
@@ -189,5 +190,5 @@ nightly or per-merge full passes is a product/system-flow concern. The
 recertification primitive itself ships here.
 
 See the [engine-store reference](../../docs/reference/engine-store.md),
-[durable execution model](../../docs/concepts/durable-execution-model.md), and
-[step keys](../../docs/concepts/step-keys.md).
+[durable execution model](../../docs/pages/architecture.md#one-execution-end-to-end), and
+[step keys](../../docs/pages/data-structures.md#step-keys).
