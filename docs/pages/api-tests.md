@@ -8,9 +8,12 @@ What the repository proves about its own public surface, which files prove it, a
 
 ## The gate
 
-Every package runs `vitest` under v8 coverage with 100% thresholds on branches, functions, lines, and statements over `src/**`. Coverage reports go to a per-process directory under the temp dir, because two concurrent runs sharing `./coverage` destroy each other's profiles. Timeouts are 30 seconds and finite, so a genuine hang still fails.
-
-`packages/flows/test/vitestCoverageIsolation.test.ts` is the conformance suite over that arrangement. It pins each package's vitest config, each package's `scripts.test`, the root workspace globs and aggregator scripts, the CI steps that invoke them, the release workflow's pack-and-smoke ordering, and an allowlist of every coverage-ignore directive in any `src` tree with its count.
+The workspace command `pnpm test` runs Vitest with coverage disabled. For
+a package coverage report, run its full suite with coverage enabled. For
+example, `pnpm --dir packages/flows run coverage --run` applies the
+thresholds in [the SDK configuration](https://github.com/smithersai/flows/blob/main/packages/flows/vitest.config.ts)
+to all SDK source files. A focused run with only one test file can miss those
+thresholds even when its assertions pass.
 
 | Gate | Command |
 | --- | --- |
@@ -19,7 +22,7 @@ Every package runs `vitest` under v8 coverage with 100% thresholds on branches, 
 | lint and formatting | `pnpm run lint` |
 | import cycles | `pnpm run circular` |
 | browser and Node entry contract | `pnpm run browser` |
-| runnable examples | `pnpm run test:examples` |
+| [durable examples](/examples) | `pnpm --dir packages/flows exec vitest run test/NodeRuntime.test.ts test/e2e-authoring.test.ts --coverage.enabled=false` |
 
 ## Required non-mocked cases
 
