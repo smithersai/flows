@@ -78,7 +78,7 @@ Effect.runPromise(program).then(console.log)
 
 ### Make it durable
 
-That engine keeps its state in the process. To survive a crash, drive the same flow with `EngineStore.layer` over SQLite. [Examples](/examples) walks the eleven runnable programs that do it, and `pnpm run test:examples` executes every one of them against the real packages.
+That engine keeps its state in the process. To survive a crash, drive the same flow with `EngineStore.layer` over SQLite. [Run the SQLite examples](/examples) to see a pending approval survive a restart and an interrupted loop resume.
 
 ::::
 
