@@ -8,7 +8,7 @@ Node, browsers, tests, and restricted runtimes can provide their own
 implementation without ambient globals or an accidental platform dependency.
 
 The package owns validation and dependency injection only. Canonical value
-encoding belongs to [`@smthrs/canonical`](../canonical/README.md), while
+encoding belongs to [`@smthrs/canonical`](../../docs/pages/api/canonical.md), while
 domain-specific key formats belong to [`@smthrs/keys`](../keys/README.md).
 Keeping those concerns separate makes the bytes being hashed explicit and
 keeps the same digest reproducible on every supported host.
