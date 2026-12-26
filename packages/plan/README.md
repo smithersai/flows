@@ -12,39 +12,54 @@ driving a plan is `@smthrs/engine-store`'s `PlanScheduler`.
 import { Plan, PlanStore } from "@smthrs/plan"
 import * as Effect from "effect/Effect"
 
-const plan = yield* Plan.compile({
-  planId: "review-4821",
-  flow: "example/Review",
-  nodes: [
-    {
-      id: "read-pr",
-      material: {
-        version: "flows/key-material/v1",
-        kind: "sealed",
-        body: { action: "read-pr", pr: 4821 },
-        inputs: [],
-        layers: [],
-        capabilities: ["net:get"]
+const recordPlan = Effect.gen(function*() {
+  const plan = yield* Plan.compile({
+    planId: "review-4821",
+    flow: "example/Review",
+    nodes: [
+      {
+        id: "read-pr",
+        material: {
+          version: "flows/key-material/v1",
+          kind: "sealed",
+          body: { action: "read-pr", pr: 4821 },
+          inputs: [],
+          layers: [],
+          capabilities: ["net:get"]
+        },
+        effects: { reads: [], writes: ["pr.json"], boundaryMode: "hard" }
       },
-      effects: { reads: [], writes: ["pr.json"], boundaryMode: "hard" }
-    },
-    {
-      id: "run-tests",
-      material: {
-        version: "flows/key-material/v1",
-        kind: "sealed",
-        body: { action: "run-tests" },
-        inputs: [{ _tag: "Ref", from: "read-pr", path: [] }],
-        layers: [],
-        capabilities: []
-      },
-      effects: { reads: ["pr.json"], writes: ["report.json"], boundaryMode: "hard" }
-    }
-  ]
-})
+      {
+        id: "run-tests",
+        material: {
+          version: "flows/key-material/v1",
+          kind: "sealed",
+          body: { action: "run-tests" },
+          inputs: [{ _tag: "Ref", from: "read-pr", path: [] }],
+          layers: [],
+          capabilities: []
+        },
+        effects: { reads: ["pr.json"], writes: ["report.json"], boundaryMode: "hard" }
+      }
+    ]
+  })
 
-const store = yield* PlanStore.PlanStore
-yield* store.record(plan, Date.now())
+  const store = yield* PlanStore.PlanStore
+  yield* store.record(plan, Date.now())
+  return plan
+})
+```
+
+`recordPlan` describes the work. Running it requires the Effect `Crypto`
+service and a migrated `PlanStore`. The [store tests](test/PlanStore.test.ts)
+show how to supply both with an in-memory database. The resulting plan
+contains two nodes. The second depends on the output of `read-pr`.
+
+After installing workspace dependencies, run the following command from
+the repository root to check compilation and persistence.
+
+```sh
+pnpm --dir packages/plan exec vitest run test/PlanStore.test.ts --coverage.enabled=false
 ```
 
 ## What is in here
