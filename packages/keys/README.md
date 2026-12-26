@@ -9,7 +9,7 @@ rather than an implementation detail.
 
 The result is deterministic for canonically equal values and contains no
 machine path, locale, object insertion order, or process-local state. This
-package owns the key format, [`@smthrs/canonical`](../canonical/README.md)
+package owns the key format, [`@smthrs/canonical`](../../docs/pages/api/canonical.md)
 owns canonical serialization, and [`@smthrs/crypto`](../crypto/README.md)
 owns the injected hashing operation. Consumers should treat keys as opaque
 identifiers and should not attempt to recover the input from them.
@@ -30,4 +30,4 @@ const key = Effect.runSync(
 // "key1_<64 lowercase hex>"
 ```
 
-See the [keys reference](../../docs/reference/keys.md).
+See the [keys reference](../../docs/pages/api/keys.md).
