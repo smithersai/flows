@@ -72,5 +72,5 @@ const program = Effect.gen(function*() {
 per-run cursors. A non-contiguous journal sequence is valid; `SyncGapError`
 means the server skipped beyond the interval covered by the client's cursor.
 
-See the [sync reference](../../docs/reference/sync.md) and
-[sync concepts](../../docs/concepts/sync.md).
+See the [sync reference](../../docs/pages/api/sync.md) and
+[sync concepts](../../docs/pages/api/sync.md#directionality).
