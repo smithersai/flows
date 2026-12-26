@@ -12,18 +12,17 @@ Node.js 22.19 or later. `pnpm install` at the root installs every workspace.
 
 | Gate | Command | What it proves |
 | --- | --- | --- |
-| typecheck | `pnpm run check` | every workspace compiles, including `examples` |
-| tests | `pnpm test` | every package suite at 100% coverage over `src/**` |
+| typecheck | `pnpm run check` | each package passes its TypeScript project build |
+| tests | `pnpm test` | workspace Vitest suites pass with coverage disabled |
 | lint | `pnpm run lint` | formatting and lint rules |
 | cycles | `pnpm run circular` | no import cycle inside or across packages |
 | entry contract | `pnpm run browser` | every entry in `scripts/browser-check.mjs`'s `BROWSER_SAFE` list bundles for the browser, and every `NODE_ONLY` entry still fails |
-| examples | `pnpm run test:examples` | every documented example runs against the real packages |
-| launch checklist | `pnpm run checklist` | runs the UI workspace's operator launch checklist |
-| docs | `pnpm exec vocs build` | the site builds and no page links to a dead route |
+| build | `pnpm run build` | package build scripts complete |
+| docs | `pnpm run docs:build` | the site builds and no page links to a dead route |
 
 `pnpm exec vocs dev` serves the site locally.
 
-The first seven run before a pull request. `pnpm run checklist` is the root alias for the UI workspace's operator-facing launch check. Coverage thresholds are absolute, so a new branch in `src` without a new case fails the gate rather than passing quietly.
+Run `pnpm run verify` to run the type checks, tests, build, cycle detection, and browser checks in CI order. The lint and documentation builds are separate commands.
 
 ## Where code goes
 
