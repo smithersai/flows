@@ -68,10 +68,12 @@ writable transactions with `BEGIN IMMEDIATE`
 `DurableWriter.write` is the repository write boundary. It runs the effect
 through `sql.withTransaction`, retries only the outermost transaction, and lets
 nested writes join as savepoints (`packages/database/src/DurableWriter.ts`).
-`WriteRetry` retries SQLite busy/locked/I/O errors plus the Postgres transient
-vocabulary; it never retries constraint failures
-(`packages/database/src/internal/WriteRetry.ts`,
-`packages/database/test/DurableWriter.test.ts`). The conformance suite requires
+[`WriteRetry`](https://github.com/smithersai/flows/blob/main/packages/database/src/internal/WriteRetry.ts) retries
+SQLite busy and locked conflicts, lock timeouts and selected transient
+Postgres failures. A constraint violation or a SQLite I/O code alone does
+not trigger a retry. The [writer tests](https://github.com/smithersai/flows/blob/main/packages/database/test/DurableWriter.test.ts)
+show the difference. A simulated busy write succeeds on its third attempt.
+A failed filesystem sync returns `io` after one attempt. The conformance suite requires
 two concurrent writers over one store to serialize without lost updates and to
 roll back failed transactions whole
 (`packages/database/test/contract/DatabaseWriteContract.ts`,

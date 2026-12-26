@@ -53,8 +53,12 @@ const program = Effect.gen(function*() {
 console.log(await Effect.runPromise(program))
 ```
 
-SQLite busy, locked, I/O, and lock-timeout writes are retried. Constraints,
-syntax errors, and arbitrary application errors are not.
+A busy database, a lock conflict or a lock timeout can trigger another
+attempt. A SQLite I/O error alone does not. For example, the
+[writer test](test/DurableWriter.test.ts) checks that `SQLITE_IOERR_FSYNC`
+returns an `io` failure after a single attempt even with ten attempts allowed.
+Constraint violations, syntax errors and arbitrary application errors also
+stop the write.
 
 ## Why `DurableWriter.write` instead of bare `sql.withTransaction`
 
@@ -69,7 +73,7 @@ transaction policy that must live at one boundary:
   describing it commit or roll back together, and a transient conflict replays
   the whole outermost transaction, never a savepoint alone.
 - **Retry classification is domain policy.** Only transient conflicts (SQLite
-  busy/locked/I/O, Postgres `40001`/`40P01`/`55P03`) are replayed. A unique
+  busy/locked, Postgres `40001`/`40P01`/`55P03`) are replayed. A unique
   violation is never retried — it is the first-writer-wins signal the stores
   branch on. The classifier follows `cause` chains, so a store error wrapping
   a savepoint failure still replays the outermost transaction.
