@@ -7,7 +7,7 @@ import { DurableWriter, type Service as WriterService } from "@smthrs/database/D
 import * as TestDatabase from "@smthrs/database/test/TestDatabase"
 import { Deferred, Effect, Layer, Metric } from "effect"
 import { TestClock } from "effect/testing"
-import type * as SqlClient from "effect/unstable/sql/SqlClient"
+import * as SqlClient from "effect/unstable/sql/SqlClient"
 import { Journal } from "../src/Journal.ts"
 import { Input, type RunId, type SourceId, type SourceSeq } from "../src/JournalEvent.ts"
 import * as JournalMetrics from "../src/JournalMetrics.ts"
@@ -28,13 +28,19 @@ const input = (sequence: number, payload: unknown = { n: 1 }): Input =>
   }, { disableChecks: true })
 
 /** Holds the queued writer inside its transaction so the queue can fill. */
-const gatedDatabase = (gate: Deferred.Deferred<void>): Layer.Layer<DurableWriter | SqlClient.SqlClient> =>
+const gatedDatabase = (
+  gate: Deferred.Deferred<void>,
+  entered: Deferred.Deferred<void>
+): Layer.Layer<DurableWriter | SqlClient.SqlClient> =>
   Layer.provideMerge(
     Layer.effect(
       DurableWriter,
       Effect.map(Effect.service(DurableWriter), (writer) => {
         const write: WriterService["write"] = (effect) =>
-          Deferred.await(gate).pipe(Effect.andThen(writer.write(effect)))
+          Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(gate)),
+            Effect.andThen(writer.write(effect))
+          )
         return DurableWriter.of({ write })
       })
     ),
@@ -91,17 +97,20 @@ describe("JournalMetrics", () => {
       // holds the first event inside its transaction, which is what lets the
       // one-slot queue fill and the third admission overflow deterministically.
       const gate = Deferred.makeUnsafe<void>()
+      const entered = Deferred.makeUnsafe<void>()
       yield* withJournal(
         Effect.gen(function*() {
           const journal = yield* Journal
 
           expect((yield* journal.emitLossy(input(0)))._tag).toBe("Accepted")
-          yield* Effect.yieldNow
+          yield* Deferred.await(entered)
           expect((yield* journal.emitLossy(input(1)))._tag).toBe("Accepted")
           const dropped = yield* journal.emitLossy(input(2))
           expect(dropped).toMatchObject({ _tag: "Dropped", policy: "drop-newest" })
 
           expect(yield* count(JournalMetrics.lossy.Dropped)).toBe(1)
+          expect(yield* count(JournalMetrics.losses.DropNewest)).toBe(1)
+          expect(yield* count(JournalMetrics.losses.DropOldest)).toBe(0)
           // The drop is counted as a drop, never as an admission.
           expect(yield* count(JournalMetrics.lossy.Accepted)).toBe(2)
 
@@ -109,7 +118,65 @@ describe("JournalMetrics", () => {
           yield* journal.flush
         }).pipe(Effect.ensuring(Deferred.succeed(gate, undefined))),
         { capacity: 1, overflow: "drop-newest", batchSize: 1 },
-        gatedDatabase(gate)
+        gatedDatabase(gate, entered)
+      )
+    }))
+
+  it.effect("counts an eviction separately from the accepted replacement", () =>
+    Effect.gen(function*() {
+      const gate = Deferred.makeUnsafe<void>()
+      const entered = Deferred.makeUnsafe<void>()
+      yield* withJournal(
+        Effect.gen(function*() {
+          const journal = yield* Journal
+          yield* journal.emitLossy(input(0))
+          yield* Deferred.await(entered)
+          yield* journal.emitLossy(input(1))
+          expect(yield* journal.emitLossy(input(2))).toMatchObject({
+            _tag: "Accepted",
+            evicted: { policy: "drop-oldest", count: 1 }
+          })
+          yield* Deferred.succeed(gate, undefined)
+          yield* journal.flush
+          const page = yield* journal.entries({ runId: runId("run-metrics"), limit: 10 })
+          expect(page.entries.map((entry) => entry.sourceSeq)).toEqual([0, 2])
+          expect(yield* count(JournalMetrics.lossy.Accepted)).toBe(3)
+          expect(yield* count(JournalMetrics.lossy.Dropped)).toBe(0)
+          expect(yield* count(JournalMetrics.losses.DropNewest)).toBe(0)
+          expect(yield* count(JournalMetrics.losses.DropOldest)).toBe(1)
+        }).pipe(Effect.ensuring(Deferred.succeed(gate, undefined))),
+        { capacity: 1, overflow: "drop-oldest", batchSize: 1 },
+        gatedDatabase(gate, entered)
+      )
+    }))
+
+  it.effect("counts each record in a failed SQL batch and resumes after recovery", () =>
+    Effect.gen(function*() {
+      const gate = Deferred.makeUnsafe<void>()
+      const entered = Deferred.makeUnsafe<void>()
+      yield* withJournal(
+        Effect.gen(function*() {
+          const sql = yield* SqlClient.SqlClient
+          const journal = yield* Journal
+          yield* sql`CREATE TRIGGER fail_insert BEFORE INSERT ON flows_journal_events
+            WHEN NEW.source_seq = 2 BEGIN SELECT RAISE(ABORT, 'sink unavailable'); END`
+          // Block the first batch until the second contains exactly two rows.
+          yield* journal.emitLossy(input(0))
+          yield* Deferred.await(entered)
+          yield* journal.emitLossy(input(1))
+          yield* journal.emitLossy(input(2))
+          yield* Deferred.succeed(gate, undefined)
+          expect((yield* Effect.flip(journal.flush)).code).toBe("sink_failed")
+          yield* sql`DROP TRIGGER fail_insert`
+          yield* journal.emitLossy(input(3))
+          yield* journal.flush
+          const page = yield* journal.entries({ runId: runId("run-metrics"), limit: 10 })
+          expect(page.entries.map((entry) => entry.sourceSeq)).toEqual([0, 3])
+          expect(yield* count(JournalMetrics.lossy.Accepted)).toBe(4)
+          expect(yield* count(JournalMetrics.losses.SinkFailure)).toBe(2)
+        }).pipe(Effect.ensuring(Deferred.succeed(gate, undefined))),
+        { batchSize: 2 },
+        gatedDatabase(gate, entered)
       )
     }))
 })

@@ -12,8 +12,12 @@
  *
  * @since 4.0.0
  */
+import * as Cause from "effect/Cause"
+import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Layer from "effect/Layer"
+import * as References from "effect/References"
 import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
 import * as Tracer from "effect/Tracer"
@@ -269,6 +273,30 @@ const defaultRetrySchedule = Schedule.min([
   Schedule.spaced("1 minute")
 ])
 
+// OTLP serializes failed exits as exception events. End this span with a
+// fixed status while preserving the original exit for the waiting flow.
+const traceHandler = <A, E, R>(handler: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.makeSpan("DurableQueue.handler"),
+    (span) => Effect.withParentSpan(handler, span),
+    (span, exit) =>
+      Effect.gen(function*() {
+        const end = (yield* References.TracerTimingEnabled) ? yield* Clock.currentTimeNanos : 0n
+        if (Exit.isSuccess(exit)) {
+          span.attribute("outcome", "success")
+          span.end(end, Exit.void)
+        } else if (Cause.hasInterruptsOnly(exit.cause)) {
+          span.attribute("outcome", "interrupt")
+          span.end(end, Exit.interrupt())
+        } else {
+          span.attribute("outcome", "failure")
+          const message = "Durable queue handler failed"
+          span.end(end, Exit.fail(message))
+          yield* Effect.logWarning(message).pipe(Effect.ignoreCause)
+        }
+      })
+  )
+
 /**
  * Create a worker effect that processes items from the durable queue.
  *
@@ -325,6 +353,7 @@ export const makeWorker: <
       }
       return Effect.withSpan(
         f(item.payload).pipe(
+          traceHandler,
           Effect.exit,
           Effect.flatMap((exit) =>
             DurableDeferred.done(self.deferred, {

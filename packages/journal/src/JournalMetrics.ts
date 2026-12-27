@@ -1,11 +1,9 @@
 /**
  * Standard metric definitions for the journal write path.
  *
- * This module only defines the metric handles, following the shape of Effect's
- * `ClusterMetrics`. `SqlJournal` updates them as emission receipts are
- * produced, so the counters measure admissions on the hot path rather than
- * rows read back. No exporter ships in this package; provide one — for
- * example `@smthrs/observability` — and these counters appear in it.
+ * `SqlJournal` counts receipts at admission and records discarded events
+ * when an overflow or a failed batch causes loss. Provide an exporter such
+ * as `@smthrs/observability` to send these counters to a collector.
  *
  * @since 0.1.0
  */
@@ -61,3 +59,20 @@ export const lossy: {
   Duplicate: Metric.withAttributes(writes, { channel: "lossy", receipt: "duplicate" }),
   Dropped: Metric.withAttributes(writes, { channel: "lossy", receipt: "dropped" })
 }
+
+const lost = Metric.counter("flows_journal_losses", {
+  description: "Lossy journal records discarded by overflow or writer failure"
+})
+
+/**
+ * Records lost by policy or failed batch. A replacement still has an
+ * Accepted receipt, while the displaced record counts under DropOldest.
+ *
+ * @category metrics
+ * @since 0.1.0
+ */
+export const losses = {
+  DropNewest: Metric.withAttributes(lost, { reason: "drop_newest" }),
+  DropOldest: Metric.withAttributes(lost, { reason: "drop_oldest" }),
+  SinkFailure: Metric.withAttributes(lost, { reason: "sink_failure" })
+} as const

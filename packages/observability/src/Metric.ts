@@ -1,5 +1,7 @@
 /**
- * Effect metric registry for flows runtime signals.
+ * Application-managed Effect metrics. The runtime never updates these six
+ * handles automatically. Use Metric.update at the application boundary or
+ * read the store packages' own counters for built-in instrumentation.
  *
  * @since 0.1.0
  */
@@ -74,7 +76,7 @@ export const cacheHitRate = Metric.gauge(`${prefix}cache/hit-rate`, {
 })
 
 /**
- * All metrics declared by this package.
+ * All six application-managed handles. JournalLogger.losses is updated separately.
  *
  * @category registry
  * @since 0.1.0

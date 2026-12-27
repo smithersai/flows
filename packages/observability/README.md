@@ -49,6 +49,17 @@ Closing the logger stops admission and allows three seconds for pending
 records to reach `emitLossy`. Delivery remains best effort. Keep the journal
 open until the logger closes and flush it before reading committed records.
 
+Read `JournalLogger.losses.Admission` for refused local queue offers, `Dropped` for journal drop receipts, `Failure` for
+failed delivery attempts and `Shutdown` for outstanding records at worker shutdown. These counters share
+`flows_journal_logger_losses` and use a fixed `reason` attribute. A dropped log can also appear in the SQL journal's
+`flows_journal_losses` counter. See the [telemetry guide](../../docs/pages/telemetry.md) for details.
+
+## Application metrics
+
+Your application supplies values for all six handles in `Metric.registry`. Use `Metric.update` from `effect` to record
+`runThroughput`, `activeSeats`, `quotaParks`, `cacheHits`, `cacheMisses` and `cacheHitRate`. The runtime updates store
+metrics and `JournalLogger.losses` automatically.
+
 ## Check a local change
 
 Use Node 22.19 or later and the pnpm version pinned in the workspace root.

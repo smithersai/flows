@@ -1,9 +1,18 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Journal, JournalEvent } from "@smthrs/journal"
 import * as TestJournal from "@smthrs/journal/test/TestJournal"
-import { Cause, Deferred, Effect, Fiber, Layer, Logger } from "effect"
+import { Cause, Deferred, Effect, Fiber, Layer, Logger, Metric } from "effect"
 import { TestClock } from "effect/testing"
-import { layerJournalForwarding } from "../src/JournalLogger.ts"
+import { layerJournalForwarding, losses } from "../src/JournalLogger.ts"
+
+const lossCounts = Effect.gen(function*() {
+  return {
+    admission: (yield* Metric.value(losses.Admission)).count,
+    dropped: (yield* Metric.value(losses.Dropped)).count,
+    failure: (yield* Metric.value(losses.Failure)).count,
+    shutdown: (yield* Metric.value(losses.Shutdown)).count
+  }
+})
 
 const runId = JournalEvent.RunId.make("obs-run")
 
@@ -91,7 +100,29 @@ describe("JournalLogger", () => {
         yield* Deferred.succeed(release, undefined)
       }).pipe(Effect.provide(Layer.provide(layerJournalForwarding({ runId, capacity: 1 }), sink)))
       expect(seen).toMatchObject([{ message: ["in flight"] }, { message: ["queued"] }])
-    }))
+      // The closed journal rejects both admitted records.
+      expect(yield* lossCounts).toEqual({ admission: 1, dropped: 0, failure: 2, shutdown: 0 })
+    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
+
+  it.effect("counts dropped receipts and sink defects separately and keeps forwarding", () =>
+    Effect.gen(function*() {
+      let attempts = 0
+      const sink = Journal.layerNoop({
+        emitLossy: () => {
+          attempts++
+          if (attempts === 1) return Effect.die("sink defect")
+          const seq = JournalEvent.Seq.make(attempts)
+          const sourceSeq = JournalEvent.SourceSeq.make(attempts)
+          if (attempts === 2) return Effect.succeed({ _tag: "Dropped", seq, sourceSeq, policy: "drop-newest" } as const)
+          return Effect.succeed({ _tag: "Accepted", seq, sourceSeq } as const)
+        }
+      })
+      yield* Effect.forEach(["defect", "drop", "ok"], (message) => Effect.logInfo(message)).pipe(
+        Effect.provide(Layer.provide(layerJournalForwarding({ runId }), sink))
+      )
+      expect(attempts).toBe(3)
+      expect(yield* lossCounts).toEqual({ admission: 0, dropped: 1, failure: 1, shutdown: 0 })
+    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it.effect("interrupts a stalled delivery after a bounded drain", () =>
     Effect.gen(function*() {
@@ -115,7 +146,8 @@ describe("JournalLogger", () => {
       yield* TestClock.adjust("1 second")
       yield* Fiber.join(logging)
       expect(attempts).toMatchObject([{ message: ["stalled"] }])
-    }))
+      expect(yield* lossCounts).toEqual({ admission: 0, dropped: 0, failure: 0, shutdown: 2 })
+    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
   it.effect("keeps the ambient loggers when asked to merge with them", () =>
     Effect.gen(function*() {

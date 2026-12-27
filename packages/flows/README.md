@@ -25,31 +25,35 @@ console.log(namespaces.includes("Journal")) // true
 
 ## Public API
 
-| Export | Source |
-| --- | --- |
-| `Artifacts` | `@smthrs/artifacts` |
-| `Canonical` | `@smthrs/canonical` |
-| `Capability` | `@smthrs/capability` |
-| `Crypto` | `@smthrs/crypto` |
-| `Database` | `@smthrs/database` |
-| `Engine` | `@smthrs/engine` |
-| `EngineStore` | `@smthrs/engine-store` |
-| `Jj` | `@smthrs/jj` |
-| `Journal` | `@smthrs/journal` |
-| `Kernel` | `@smthrs/kernel` |
-| `Keys` | `@smthrs/keys` |
-| `Observability` | `@smthrs/observability` |
-| `Plan` | `@smthrs/plan` |
-| `RunStore` | `@smthrs/run-store` |
-| `Sandbox` | `@smthrs/sandbox` |
-| `StepCache` | `@smthrs/step-cache` |
-| `Sync` | `@smthrs/sync` |
-| `Action`, `DurableClock`, `DurableDeferred`, `DurableQueue`, `Flow`, `FlowRuntime`, `Graph`, `Interpreter`, `RetryPolicy`, `Sleep`, `StepIdentity`, `WaitFor` | `@smthrs/flow` |
-| `TimeTravel` | `@smthrs/time-travel` service key |
+| Export                                                                                                                                                        | Source                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `Artifacts`                                                                                                                                                   | `@smthrs/artifacts`               |
+| `Canonical`                                                                                                                                                   | `@smthrs/canonical`               |
+| `Capability`                                                                                                                                                  | `@smthrs/capability`              |
+| `Crypto`                                                                                                                                                      | `@smthrs/crypto`                  |
+| `Database`                                                                                                                                                    | `@smthrs/database`                |
+| `Engine`                                                                                                                                                      | `@smthrs/engine`                  |
+| `EngineStore`                                                                                                                                                 | `@smthrs/engine-store`            |
+| `Jj`                                                                                                                                                          | `@smthrs/jj`                      |
+| `Journal`                                                                                                                                                     | `@smthrs/journal`                 |
+| `Kernel`                                                                                                                                                      | `@smthrs/kernel`                  |
+| `Keys`                                                                                                                                                        | `@smthrs/keys`                    |
+| `Observability`                                                                                                                                               | `@smthrs/observability`           |
+| `Plan`                                                                                                                                                        | `@smthrs/plan`                    |
+| `RunStore`                                                                                                                                                    | `@smthrs/run-store`               |
+| `Sandbox`                                                                                                                                                     | `@smthrs/sandbox`                 |
+| `StepCache`                                                                                                                                                   | `@smthrs/step-cache`              |
+| `Sync`                                                                                                                                                        | `@smthrs/sync`                    |
+| `Action`, `DurableClock`, `DurableDeferred`, `DurableQueue`, `Flow`, `FlowRuntime`, `Graph`, `Interpreter`, `RetryPolicy`, `Sleep`, `StepIdentity`, `WaitFor` | `@smthrs/flow`                    |
+| `TimeTravel`                                                                                                                                                  | `@smthrs/time-travel` service key |
 
 Namespacing preserves APIs such as `Kernel.ChildProcessSpawner.layerNoop` and
 `RunStore.RunStore.layer`. Depend on an individual package when a narrower
 dependency surface is preferable.
+
+Use `Journal.JournalMetrics.losses` to inspect SQL journal losses and
+`Observability.JournalLogger.losses` to inspect forwarding losses.
+The [telemetry guide](../../docs/pages/telemetry.md) describes overlapping counts.
 
 The `@smthrs/platform-*` bundles are deliberately absent, for the same reason
 `effect`'s index does not re-export `@effect/platform-node`: a platform bundle

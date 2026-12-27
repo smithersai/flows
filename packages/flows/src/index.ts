@@ -22,6 +22,9 @@
  * seam. The only API of its own is {@link namespaces}, the runtime list of
  * the re-exported namespace names.
  *
+ * Read `Journal.JournalMetrics.losses` for SQL journal losses and
+ * `Observability.JournalLogger.losses` for log forwarding losses.
+ *
  * The one exception is `@smthrs/flow`: the authoring model is re-exported
  * *flat*, so `Flow`, `Action`, `RetryPolicy`, `DurableDeferred`,
  * `DurableClock`, `DurableQueue`, `FlowRuntime`, and `StepIdentity` sit at the

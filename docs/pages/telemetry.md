@@ -59,6 +59,8 @@ Metrics are the hot-path series the store packages define beside the code that u
 | Counter | Attributes | Updated by |
 | --- | --- | --- |
 | `flows_journal_writes` | `channel` = `durable` \| `lossy`; `receipt` = `accepted` \| `duplicate` \| `dropped` | `@smthrs/journal` `SqlJournal`, once per emission receipt |
+| `flows_journal_losses` | `reason` = `drop_newest` \| `drop_oldest` \| `sink_failure` | `SqlJournal`, once per discarded record, including every record in a failed batch |
+| `flows_journal_logger_losses` | `reason` = `admission` \| `dropped` \| `failure` \| `shutdown` | `JournalLogger`, once per log that misses admission to the journal |
 | `flows_db_write_retries` | none | `@smthrs/database` `DurableWriter`, once per scheduled transaction replay after a transient conflict |
 | `flows_run_claims` | `op` = `claim` \| `claim_and_own` \| `activate` \| `steal`; `outcome` = the operation's result tag in snake case | `@smthrs/run-store` `RunStore` |
 | `flows_run_heartbeats` | `outcome` = `updated` \| `fence_lost` \| `not_found` | `RunStore.heartbeat`; `fence_lost` is the fencing event |
@@ -76,6 +78,10 @@ Metrics are the hot-path series the store packages define beside the code that u
 | `flows_engine_boundary_settlements` | `outcome` = `clean` \| `deviation` \| `violation` \| `refused` | the dispatch seam, once per boundary settle |
 | `flows_engine_step_cache_decisions` | `outcome` = `verified_hit` \| `miss` \| `unverifiable_evidence` \| `unmeasurable` \| `stale_read_set` \| `replay_failed` | `ActionPersistence`, at most once per cache-consulting dispatch |
 | `flows_engine_claims` | `outcome` = `activated` \| `terminal` \| `heartbeat_fresh` \| `steal_refused_owner_alive` \| `claim_lost` \| `activation_lost` | `RunDriver.claimAndActivate`, the engine-level decisions before and after the store CAS |
+
+Read `JournalLogger.losses` to diagnose forwarding. `Admission` counts refused local queue offers, `Dropped` counts journal drop receipts, `Failure` counts failed delivery attempts and `Shutdown` counts records still waiting for a receipt when the worker stops. `JournalMetrics.losses` covers the SQL journal across all producers. A log dropped under `drop-newest` appears in both series, so avoid summing them. Under `drop-oldest`, the replacement still gets an accepted receipt and the displaced record counts as a loss.
+
+The six `@smthrs/observability/Metric` handles are application-managed. Call `Metric.update` from `effect` to populate `runThroughput`, `activeSeats`, `quotaParks`, `cacheHits`, `cacheMisses` and `cacheHitRate`. For automatic cache lookup counts use `flows_step_cache_lookups`.
 
 `flows_engine_step_cache_decisions` is counted where the decision takes effect: `verified_hit` as the cached result is served, a fall-through outcome as the dispatch proceeds to the real execution. A dispatch that fails or is fenced out mid-decision (a journal failure on the provenance emit, a strict corruption verdict) records no decision; its exit lands in `flows_engine_dispatches` instead. Unlike `flows_step_cache_lookups`, this counter is the effective reuse-or-fall-through decision.
 

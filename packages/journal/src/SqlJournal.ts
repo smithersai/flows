@@ -683,7 +683,16 @@ export const layer = (
                       })
                     )
                 )
-            )).pipe(Effect.tap((receipt) => Metric.update(JournalMetrics.lossy[receipt._tag], 1)))
+            )).pipe(Effect.tap((receipt) =>
+              Effect.gen(function*() {
+                yield* Metric.update(JournalMetrics.lossy[receipt._tag], 1)
+                if (receipt._tag === "Dropped") {
+                  yield* Metric.update(JournalMetrics.losses.DropNewest, 1)
+                } else if (receipt._tag === "Accepted" && receipt.evicted !== undefined) {
+                  yield* Metric.update(JournalMetrics.losses.DropOldest, receipt.evicted.count)
+                }
+              })
+            ))
         ))
       )
 
@@ -1660,7 +1669,8 @@ export const layer = (
         }
       }
 
-      // `lost` is the size of the batch this failure destroyed. The writer
+      const writerContext = yield* Effect.context<never>()
+      // Record the whole lost batch before waking flush waiters. The writer
       // survives a failed batch, so only that batch leaves the pending set;
       // entries queued behind it are still undrained and a later flush must
       // keep waiting for them rather than vouch for unpersisted work.
@@ -1673,6 +1683,7 @@ export const layer = (
           if (cause.code === "sequence_conflict") staleRuns.set(queued.runId, state.lossEpoch)
           if (state.sourceEvents.get(identity)?.status === "pending") state.sourceEvents.delete(identity)
         }
+        JournalMetrics.losses.SinkFailure.updateUnsafe(batch.length, writerContext)
         state.sinkFailure = cause
         state.lossEpoch += 1
         // A waiter that is already registered is the flush the loss belongs

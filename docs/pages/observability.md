@@ -48,6 +48,9 @@ Redaction does not cover executable state. A secret that must not persist belong
 | `FlowEngine.deferredDone` | `name`, `executionId` | `@smthrs/engine` `FlowEngine/make.ts` |
 | `FlowEngine.scheduleClock` | `executionId`, `name` | `@smthrs/engine` `FlowEngine/make.ts` |
 | `DurableQueue/<name>/worker` | parented to the offering span through `Tracer.externalSpan` | `@smthrs/flow` `DurableQueue.ts` |
+| `DurableQueue.handler` | child of the worker, with `outcome` set to `success`, `failure` or `interrupt` | `@smthrs/flow` `DurableQueue.ts` |
+
+A worker can successfully deliver a failed handler result. Check the handler span for the work outcome. The handler span uses a fixed failure message to keep the error out of exported exception events. The waiting flow still receives the original result.
 
 The store packages open one `Effect.fn` span per service operation, named `Module.method` (`RunStore.claim`, `CacheStore.get`, `Journal.emitDurable`, `ActionPersistence.execute`, `PlanScheduler.dispatch`, `WorkspaceSandbox.materialize`, `TimeTravel.fork`, `BranchShare.verify`, `SandboxHealth.probe`, and so on). Every hot-path span annotates the identifiers a debugger needs, as the operation's first statement (`Effect.annotateCurrentSpan`). Values computed mid-operation, such as a key digest or a diff identity, are annotated the moment they exist:
 
@@ -82,7 +85,8 @@ Logging is sparse and deliberate. The engine logs where an operator needs to kno
 | unregistered flow on wake | warning | a sweeper found a parked run for a flow this process never registered; the row stays parked, once per run |
 | sweeper defect | warning | a transient failure escaping the sweep, retried next tick |
 | deferred persistence failure | warning | a lossy-sink failure after the durable completion already committed |
-| queue worker failure | warning | a worker handler cause, before the loop continues |
+| queue handler failure | warning | `Durable queue handler failed` with the queue name and no handler cause |
+| queue worker failure | warning | a failure while taking work or delivering the result |
 | journal auto-compaction failure | warning | a compaction-policy attempt failed or was refused; damped and retried after the next threshold |
 | time-travel anchor refresh failure | warning | a fork or rewind proceeds on the last recorded anchors; the cause travels structurally, `runId` in the annotations |
 | run claim decisions | debug | steal refused, claim lost, or activation lost, with the store outcome |

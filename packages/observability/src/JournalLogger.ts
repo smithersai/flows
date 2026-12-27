@@ -11,6 +11,7 @@ import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
 import * as Logger from "effect/Logger"
 import type * as LogLevel from "effect/LogLevel"
+import * as Metric from "effect/Metric"
 import * as Queue from "effect/Queue"
 import * as References from "effect/References"
 
@@ -47,6 +48,24 @@ export interface TelemetryLog {
   readonly timestamp: string
 }
 
+const lost = Metric.counter("flows_journal_logger_losses", {
+  description: "Log records that did not reach journal admission"
+})
+
+/**
+ * Forwarding losses by reason. Shutdown counts records still awaiting a
+ * receipt when the worker stops. Journal persistence happens separately.
+ *
+ * @category metrics
+ * @since 0.1.0
+ */
+export const losses = {
+  Admission: Metric.withAttributes(lost, { reason: "admission" }),
+  Dropped: Metric.withAttributes(lost, { reason: "dropped" }),
+  Failure: Metric.withAttributes(lost, { reason: "failure" }),
+  Shutdown: Metric.withAttributes(lost, { reason: "shutdown" })
+} as const
+
 const sourceId = "flows/observability/logger" as JournalEvent.SourceId
 
 const makeLog = (options: Logger.Options<unknown>, runId: JournalEvent.RunId): JournalEvent.Input => {
@@ -78,7 +97,7 @@ const makeLog = (options: Logger.Options<unknown>, runId: JournalEvent.RunId): J
 /**
  * Installs a bounded, drop-on-overflow logger forwarder for one explicit run.
  * The callback only performs synchronous queue admission. A scoped worker owns
- * journal delivery and swallows both dropped receipts and journal failures.
+ * journal delivery and counts missed admissions without logging recursively.
  * On shutdown the worker gets up to three seconds to forward pending records.
  *
  * @category layers
@@ -92,14 +111,31 @@ export const layerJournalForwarding = (options: Options): Layer.Layer<never, nev
       Effect.gen(function*() {
         const journal = yield* Journal.Journal
         const queue = yield* Queue.bounded<JournalEvent.Input, Cause.Done>(options.capacity ?? 256)
+        // Include any in-flight record when the drain deadline interrupts delivery.
+        let pending = 0
         const forward = Effect.fn("JournalLogger.forward")((input: JournalEvent.Input) =>
-          journal.emitLossy(input).pipe(Effect.catchCause(() => Effect.void))
+          Effect.suspend(() => journal.emitLossy(input)).pipe(
+            Effect.matchCauseEffect({
+              onFailure: () => {
+                pending--
+                return Metric.update(losses.Failure, 1)
+              },
+              onSuccess: (receipt) => {
+                pending--
+                return receipt._tag === "Dropped" ? Metric.update(losses.Dropped, 1) : Effect.void
+              }
+            })
+          )
         )
         const worker = yield* Effect.forever(
           Queue.take(queue).pipe(
             Effect.flatMap(forward)
           )
-        ).pipe(Effect.ignore, Effect.forkScoped)
+        ).pipe(
+          Effect.ignore,
+          Effect.ensuring(Effect.suspend(() => pending > 0 ? Metric.update(losses.Shutdown, pending) : Effect.void)),
+          Effect.forkScoped
+        )
 
         // End admission and let the worker drain before forkScoped interrupts it.
         yield* Effect.addFinalizer(() =>
@@ -112,7 +148,11 @@ export const layerJournalForwarding = (options: Options): Layer.Layer<never, nev
 
         const logger = Logger.make<unknown, void>((logOptions) => {
           const input = makeLog(logOptions, options.runId as JournalEvent.RunId)
-          Queue.offerUnsafe(queue, input)
+          if (Queue.offerUnsafe(queue, input)) {
+            pending++
+          } else {
+            losses.Admission.updateUnsafe(1, logOptions.fiber.context)
+          }
         })
         const current = yield* Effect.withFiber((fiber) => Effect.sync(() => fiber.getRef(Logger.CurrentLoggers)))
         return new Set(options.mergeWithExisting === true ? current : []).add(logger)

@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Recorded durable queue handler outcomes in a child span and warned on failure without exposing handler errors.
+
 - Honored numeric and bigint zero thresholds for durable sleeps. Zero durations still return immediately.
 - Rejected `NaN` sleep durations and deadlines with `SleepRequestInvalid` before recording a timer wait.
 - Removed leftover debug callbacks that could turn action, clock and deferred suspensions into failures.

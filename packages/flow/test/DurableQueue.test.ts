@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "@effect/vitest"
 import { Action, DurableQueue, Flow, FlowRuntime, Interpreter } from "@smthrs/flow"
-import { Cause, Effect, Exit, Layer, Option, Schema } from "effect"
+import { Cause, Deferred, Effect, Exit, Layer, Logger, Option, References, Schema, Tracer } from "effect"
 import type * as Crypto from "effect/Crypto"
 import { TestClock } from "effect/testing"
 import { PersistedQueue } from "effect/unstable/persistence"
@@ -15,6 +15,32 @@ const effect = (name: string, body: () => Effect.Effect<void, unknown, Crypto.Cr
 const PersistedQueueLayer = PersistedQueue.layer.pipe(
   Layer.provideMerge(PersistedQueue.layerStoreMemory)
 )
+
+const observeWorker = () => {
+  const spans: Array<Tracer.NativeSpan> = []
+  const warnings: Array<unknown> = []
+  const tracer = Tracer.make({
+    span(options) {
+      const span = new Tracer.NativeSpan(options)
+      spans.push(span)
+      return span
+    }
+  })
+  const logger = Logger.make<unknown, void>(({ logLevel, message, cause }) => {
+    if (logLevel === "Warn") warnings.push({ message, reasons: cause.reasons })
+  })
+  return {
+    layer: Layer.merge(Layer.succeed(Tracer.Tracer, tracer), Logger.layer([logger], { mergeWithExisting: false })),
+    warnings,
+    handler() {
+      const handler = spans.find((span) => span.name === "DurableQueue.handler")!
+      const worker = spans.find((span) => span.name.endsWith("/worker"))!
+      expect(Option.getOrThrow(handler.parent)).toBe(worker)
+      expect(handler.traceId).toBe(worker.traceId)
+      return handler
+    }
+  }
+}
 
 const pollUntilComplete = <A, E, R>(
   poll: Effect.Effect<Option.Option<Flow.Result<A, E>>, FlowRuntime.FlowExecutionNotFound, R>
@@ -59,17 +85,24 @@ describe("DurableQueue", () => {
     Layer.provideMerge(PersistedQueueLayer)
   )
 
-  effect("processes queued work through the supplied-key engine seam", () =>
-    Effect.gen(function*() {
+  effect("processes queued work through the supplied-key engine seam", () => {
+    const observed = observeWorker()
+    return Effect.gen(function*() {
       const executionId = yield* Flow_.execute({ id: "success", value: 41 }, { discard: true })
       const result = yield* pollUntilComplete(Flow_.poll(executionId))
       expect(Option.isSome(result) && result.value._tag === "Complete" && Exit.isSuccess(result.value.exit)).toBe(true)
       if (Option.isSome(result) && result.value._tag === "Complete" && Exit.isSuccess(result.value.exit)) {
         expect(result.value.exit.value).toBe(42)
       }
-    }).pipe(Effect.provide(successLayer)))
+      const handler = observed.handler()
+      expect(handler.attributes.get("outcome")).toBe("success")
+      expect(handler.status).toMatchObject({ _tag: "Ended", exit: Exit.void })
+      expect(observed.warnings).toEqual([])
+    }).pipe(Effect.provide(successLayer), Effect.provide(observed.layer))
+  })
 
-  effect("propagates queue worker failures", () => {
+  effect("propagates worker failures while keeping their contents out of telemetry", () => {
+    const observed = observeWorker()
     const Offer = Action.make("DurableQueue/Failure/offer", {
       payload: { id: Schema.String },
       success: Schema.Void,
@@ -99,8 +132,37 @@ describe("DurableQueue", () => {
       if (Option.isSome(result) && result.value._tag === "Complete" && Exit.isFailure(result.value.exit)) {
         expect(result.value.exit.cause.reasons.find(Cause.isFailReason)?.error).toBe("boom")
       }
-    }).pipe(Effect.provide(layer))
+      const handler = observed.handler()
+      expect(handler.attributes.get("outcome")).toBe("failure")
+      expect(handler.status).toMatchObject({ _tag: "Ended", exit: Exit.fail("Durable queue handler failed") })
+      expect(observed.warnings).toEqual([{ message: ["Durable queue handler failed"], reasons: [] }])
+    }).pipe(Effect.provide(layer), Effect.provide(observed.layer))
   })
+
+  effect("records a cancelled handler without a failure warning", () =>
+    Effect.gen(function*() {
+      const observed = observeWorker()
+      const entered = yield* Deferred.make<void>()
+      const layer = Layer.mergeAll(
+        Offer.toLayer(({ id, value }) => DurableQueue.process(Queue, { id, value })),
+        Interpreter.layer(Flow_),
+        DurableQueue.worker(Queue, () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)))
+      ).pipe(
+        Layer.provideMerge(Action.layerImplementations),
+        Layer.provideMerge(layerMemory),
+        Layer.provideMerge(PersistedQueueLayer)
+      )
+      yield* Flow_.execute({ id: "cancel", value: 1 }, { discard: true }).pipe(
+        Effect.andThen(Deferred.await(entered)),
+        Effect.provide(layer),
+        Effect.provide(observed.layer),
+        Effect.provideService(References.TracerTimingEnabled, false)
+      )
+      const handler = observed.handler()
+      expect(handler.attributes.get("outcome")).toBe("interrupt")
+      expect(handler.status).toMatchObject({ _tag: "Ended", endTime: 0n, exit: Exit.interrupt() })
+      expect(observed.warnings).toEqual([])
+    }))
 
   effect("accepts an already-built payload schema as well as a field record", () => {
     // `make` adopts a schema as-is and wraps a field record; both forms must
