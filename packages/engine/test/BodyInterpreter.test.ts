@@ -153,14 +153,14 @@ describe("bodied flow on the memory engine", () => {
           Layer.provideMerge(FlowEngine.layerMemory)
         )
         const program = Pipeline.execute({ path: "counter.txt" }, { executionId: "body-duplicate" })
-        return yield* (Effect.gen(function*() {
+        return yield* Effect.gen(function*() {
           const first = yield* program.pipe(Effect.forkChild)
           yield* Deferred.await(entered)
           const duplicate = yield* program.pipe(Effect.forkChild)
           yield* Effect.yieldNow
           yield* Deferred.succeed(release, undefined)
           return [yield* Fiber.join(first), yield* Fiber.join(duplicate)]
-        }).pipe(Effect.provide(layer)) as Effect.Effect<ReadonlyArray<unknown>, unknown>)
+        }).pipe(Effect.provide(layer))
       }))
 
       expect(results).toEqual([43, 43])

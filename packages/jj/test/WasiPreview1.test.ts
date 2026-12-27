@@ -739,6 +739,31 @@ describe("WasiPreview1 read/write/seek", () => {
     expect(readAll(h, fd, 16)).toBe("01XY456789")
   })
 
+  it("keeps positional writes independent of sequential reads at every cursor through EOF", () => {
+    const root = freshDir()
+    const original = "abcd"
+    const h = host({ root })
+    for (let cursor = 0; cursor <= original.length; cursor++) {
+      for (let offset = 0; offset <= original.length; offset++) {
+        fsModule.writeFileSync(join(root, "positioned.txt"), original)
+        const fd = open(h, "/positioned.txt", { rights: RW })
+        expect(h.sys.fd_seek!(fd, BigInt(cursor), 0, RET)).toBe(E.success)
+        const vectors = h.iovs([h.str(DATA, "X"), h.str(DATA + 8, "Y")])
+        expect(h.sys.fd_pwrite!(fd, vectors, 2, BigInt(offset), RET)).toBe(E.success)
+        expect(h.u32(RET)).toBe(2)
+        expect(h.sys.fd_tell!(fd, RET)).toBe(E.success)
+        expect(h.u64(RET)).toBe(BigInt(cursor))
+
+        const expected = original.slice(0, offset) + "XY" + original.slice(offset + 2)
+        expect(readAll(h, fd, 3)).toBe(expected.slice(cursor, cursor + 3))
+        expect(h.sys.fd_tell!(fd, RET)).toBe(E.success)
+        expect(h.u64(RET)).toBe(BigInt(Math.min(cursor + 3, expected.length)))
+        expect(h.sys.fd_close!(fd)).toBe(E.success)
+        expect(fsModule.readFileSync(join(root, "positioned.txt"), "utf8")).toBe(expected)
+      }
+    }
+  })
+
   it("enforces the backend's fd access mode", () => {
     const root = freshDir()
     fsModule.writeFileSync(join(root, "ro.txt"), "read only")

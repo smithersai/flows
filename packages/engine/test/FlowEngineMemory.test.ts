@@ -778,7 +778,8 @@ describe("flow definition surface", () => {
     const layer = Layer.mergeAll(
       parentActionDeclaration.toLayer(() =>
         child.execute({ n: 1 }, { executionId: "child-run-f" }).pipe(
-          Effect.catchTag("SchemaError", (error) => Effect.die(error))
+          Effect.catchTag("SchemaError", (error) => Effect.die(error)),
+          Effect.catchTag("@smthrs/flow/FlowCycleDetected", (error) => Effect.die(error))
         )
       ),
       Interpreter.layer(parent)

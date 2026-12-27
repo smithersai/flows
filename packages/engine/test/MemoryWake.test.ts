@@ -192,6 +192,49 @@ describe("memory wakeups", () => {
       expect(runs).toBe(1)
     }).pipe(Effect.scoped, Effect.provide(FlowEngine.layerMemory)))
 
+  it.effect("records a missing target as a failure of the discarded handoff", () =>
+    withCrypto(
+      Effect.gen(function*() {
+        const runtime = yield* FlowRuntime.FlowRuntime
+        yield* runtime.register(Parent, () =>
+          Effect.gen(function*() {
+            const instance = yield* FlowRuntime.FlowInstance
+            instance.handoff = new Flow.Handoff({ flow: Child._tag, payload: {} })
+            return "unused"
+          }))
+        const id = yield* Parent.execute({}, { discard: true, executionId: "missing-target" })
+        const result = yield* until(id, "Complete")
+        expect(result._tag === "Complete" && Exit.isFailure(result.exit) && result.exit.cause.toString())
+          .toContain(`Flow ${Child._tag} is not registered`)
+      }).pipe(Effect.scoped, Effect.provide(FlowEngine.layerMemory))
+    ))
+
+  it.effect("refuses to join a separate run occupying a discarded continuation's id", () =>
+    withCrypto(
+      Effect.gen(function*() {
+        const runtime = yield* FlowRuntime.FlowRuntime
+        const executionId = "occupied"
+        const occupied = yield* FlowEngine.Round.executionId({ lineageId: executionId, ordinal: 1 })
+        let runs = 0
+        yield* runtime.register(Child, () => Effect.sync(() => `run-${++runs}`))
+        yield* runtime.register(Parent, () =>
+          Effect.gen(function*() {
+            const instance = yield* FlowRuntime.FlowInstance
+            instance.handoff = new Flow.Handoff({ flow: Child._tag, payload: {} })
+            return "unused"
+          }))
+
+        // The same declaration already owns that id as round zero of another lineage.
+        expect(yield* Child.execute({}, { executionId: occupied })).toBe("run-1")
+        yield* Parent.execute({}, { executionId, discard: true })
+        const result = yield* until(executionId, "Complete")
+        expect(result._tag === "Complete" && Exit.isFailure(result.exit) && result.exit.cause.toString())
+          .toContain("already belongs to another round")
+        expect(yield* Child.execute({}, { executionId: occupied })).toBe("run-1")
+        expect(runs).toBe(1)
+      }).pipe(Effect.scoped, Effect.provide(FlowEngine.layerMemory))
+    ))
+
   it.effect("enforces the origin's round budget on a discarded handoff", () => {
     const Start = Flow.make("wake/bounded", {
       payload: {},

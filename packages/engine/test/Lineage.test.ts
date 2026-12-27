@@ -22,15 +22,18 @@ describe("FlowEngine.Lineage", () => {
 
   it("preserves path composition when a node path is extended", () => {
     const runId = "run-1"
-    const prefixes = [[], ["agent"], ["agent", "step-3"]]
-    const suffixes = [[], ["child"], ["child", "step-4"]]
-
-    for (const prefix of prefixes) {
-      for (const suffix of suffixes) {
-        expect(FlowEngine.Lineage.make(runId, [...prefix, ...suffix])).toBe(
-          FlowEngine.Lineage.make(runId, prefix) + (suffix.length === 0 ? "" : `/${suffix.join("/")}`)
-        )
+    const segments = ["agent", "step-3", "child", "step-4"]
+    // Visit every path through depth four and every split, including both empty ends.
+    let paths: Array<Array<string>> = [[]]
+    for (let depth = 0; depth <= 4; depth++) {
+      for (const path of paths) {
+        const lineage = FlowEngine.Lineage.make(runId, path)
+        for (let split = 0; split <= depth; split++) {
+          const prefix = FlowEngine.Lineage.make(runId, path.slice(0, split))
+          expect(lineage).toBe([prefix, ...path.slice(split)].join("/"))
+        }
       }
+      paths = paths.flatMap((path) => segments.map((segment) => [...path, segment]))
     }
   })
 })
