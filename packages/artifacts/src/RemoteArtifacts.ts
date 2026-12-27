@@ -322,9 +322,10 @@ export const make = (
           // (`MissingDigestsFinder`). Bazel gets that from the server; we
           // enforce it on this side too, because a server that answered with
           // an unrequested digest would otherwise make the caller upload bytes
-          // it never asked about.
+          // it never asked about. Consume each requested digest on its first
+          // appearance so duplicate replies cannot cause duplicate uploads.
           const asked = new Set(requested)
-          return decoded.missing.filter((digest) => asked.has(digest))
+          return decoded.missing.filter((digest) => asked.delete(digest))
         })
     )
 

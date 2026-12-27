@@ -74,7 +74,9 @@ describe("known-answer vectors", () => {
 
   it.each([
     ["zero bytes", new Uint8Array(0), EMPTY_DIGEST],
-    ["the bytes of \"abc\"", new Uint8Array([0x61, 0x62, 0x63]), ABC_DIGEST]
+    ["the bytes of \"abc\"", new Uint8Array([0x61, 0x62, 0x63]), ABC_DIGEST],
+    ["the UTF-8 bytes of U+00E9", new Uint8Array([0xc3, 0xa9]), E_ACUTE_DIGEST],
+    ["the UTF-8 bytes of U+1F600", new Uint8Array([0xf0, 0x9f, 0x98, 0x80]), GRINNING_FACE_DIGEST]
   ])("hashes %s to the same published vector", (_name, input, expected) => {
     expect(decode(input)).toBe(expected)
   })

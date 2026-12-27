@@ -336,6 +336,23 @@ describe("the batched probe", () => {
         .toEqual([other])
     }))
 
+  it.effect("returns each requested digest at most once, in first reply order", () =>
+    Effect.gen(function*() {
+      const alphabet = [digest, other, "unrequested"]
+      for (let length = 0; length <= 4; length++) {
+        for (let i = 0; i < alphabet.length ** length; i++) {
+          const missing = Array.from({ length }, (_, j) =>
+            alphabet[Math.floor(i / alphabet.length ** j) % alphabet.length]!
+          )
+          const tier = remote(() => Response.json({ missing }))
+          const expected = [...new Set(missing.filter((d) => d === digest || d === other))]
+          expect(yield* withCrypto(Effect.flatMap(tier.store, (store) => store.findMissing([digest, other, digest]))))
+            .toEqual(expected)
+          expect(tier.calls).toHaveLength(1)
+        }
+      }
+    }))
+
   it.effect("fails on a non-2xx answer", () =>
     Effect.gen(function*() {
       const tier = remote(() => new Response(null, { status: 502 }))

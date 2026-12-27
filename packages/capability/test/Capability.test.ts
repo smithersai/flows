@@ -147,6 +147,24 @@ describe("Capability", () => {
     expect(Capability.subsumes(left, right)).toBe(expected)
   })
 
+  it("preserves subsumption across nested grants and action wildcards", () => {
+    const path = FastCheck.array(FastCheck.constantFrom("src", "lib", "test", "nested"), { minLength: 1, maxLength: 6 })
+    FastCheck.assert(
+      FastCheck.property(path, path, (root, subpath) => {
+        const prefix = root.join("/")
+        const nested = `${prefix}/${subpath.join("/")}`
+        const broad = pattern("*", `${prefix}/**`)
+        const middle = pattern("fs:*", `${nested}/**`)
+        const leaf = pattern("fs:read", `${nested}/file.ts`)
+        expect(Capability.subsumes(broad, middle)).toBe(true)
+        expect(Capability.subsumes(middle, leaf)).toBe(true)
+        expect(Capability.subsumes(broad, leaf)).toBe(true)
+        expect(Capability.subsumes(broad, pattern("fs:read", `${prefix}-other/file.ts`))).toBe(false)
+      }),
+      { seed: 4207, numRuns: 256 }
+    )
+  })
+
   it("records the `*`-crosses-separators asymmetry between matches and subsumes (D10)", () => {
     // `*` compiles to `.*`, so it crosses path separators and `matches` accepts
     // a nested path. `resourceSubsumes` recognises only `**` as recursive, so
