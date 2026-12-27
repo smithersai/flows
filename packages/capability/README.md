@@ -25,3 +25,24 @@ unaffected.
 Schema ids (`@smthrs/capability/Capability`, `@smthrs/capability/PermissionDenied`, …)
 are digested into step keys and round-trip through the grant journal, so
 renaming one invalidates recorded runs.
+
+## Using the published package
+
+With Node.js 22.19 or newer, import the namespaces from the package root
+or use the `/Capability` and `/Permission` subpaths. The published package
+selects declarations for both ESM and CommonJS consumers, including TypeScript
+projects that use `module: "node16"`.
+
+```ts
+import { Capability, Permission } from "@smthrs/capability"
+
+const request = Capability.make("fs:read", "first\nsecond")
+const denied = Permission.permissionDenied(request, "unavailable")
+console.log(Permission.formatError(denied))
+// permission_denied: fs:read:first\nsecond: unavailable
+```
+
+`Permission.formatError` escapes line breaks for display. Use the structured
+error fields to recover the original text. `Permission.toPlatformError` keeps
+that error in the cause, and `Capability.format` still preserves the exact
+resource text.

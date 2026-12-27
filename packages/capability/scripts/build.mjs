@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process"
 import { createRequire } from "node:module"
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
-import { dirname, resolve } from "node:path"
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
 
@@ -31,6 +31,21 @@ await build({
   target: "es2022",
   sourcemap: true
 })
+
+// A declaration takes its module format from the nearest package.json.
+// Effect is ESM-only. Use import resolution for its types even in the CJS
+// declarations, including the inline import types inferred by TypeScript.
+const esmRoot = resolve(packageRoot, "dist/esm")
+for (const file of filesWithExtension(esmRoot, ".d.ts")) {
+  const destination = resolve(packageRoot, "dist/cjs", relative(esmRoot, file))
+  const declaration = readFileSync(file, "utf8")
+    .replace(/^import \{ (.+) \} from "(effect(?:\/[^"]+)?)";$/gm, (_, names, module) =>
+      `import type { ${names.replace(/\btype /g, "")} } from "${module}" with { "resolution-mode": "import" };`)
+    .replace(/import\("(effect(?:\/[^"]+)?)"\)/g, 'import("$1", { with: { "resolution-mode": "import" } })')
+  mkdirSync(dirname(destination), { recursive: true })
+  writeFileSync(destination, declaration)
+  copyFileSync(file + ".map", destination + ".map")
+}
 
 for (const file of filesWithExtension(resolve(packageRoot, "dist/cjs"), ".js")) {
   const source = readFileSync(file, "utf8")

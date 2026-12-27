@@ -237,9 +237,13 @@ export const isPermissionError = (input: unknown): input is PermissionError =>
     input._tag === "@smthrs/capability/PermissionDenied" ||
     input._tag === "@smthrs/capability/GrantStoreError")
 
+const oneLine = (text: string): string =>
+  text.replaceAll("\r", "\\r").replaceAll("\n", "\\n").replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")
+
 /**
  * Renders a permission failure as the one-line `description` a `SystemError`
- * carries — the string a log line or an unattended report shows.
+ * carries. Escaping line breaks here preserves the original fields and the
+ * exact bytes of the capability used in durable keys.
  *
  * @category formatting
  * @since 0.1.0
@@ -248,13 +252,13 @@ export const isPermissionError = (input: unknown): input is PermissionError =>
 export const formatError = (error: PermissionError): string => {
   switch (error._tag) {
     case "@smthrs/capability/PermissionRequired":
-      return `${error.code}: ${format(error.capability)} (tier ${error.tier}, request ${error.requestId})`
+      return oneLine(`${error.code}: ${format(error.capability)} (tier ${error.tier}, request ${error.requestId})`)
     case "@smthrs/capability/PermissionDenied":
-      return `${error.code}: ${format(error.capability)}: ${error.reason}`
+      return oneLine(`${error.code}: ${format(error.capability)}: ${error.reason}`)
     case "@smthrs/capability/GrantStoreError":
       // `message` is optional in the schema, but the `Error` base always
       // materializes it — an unset one is the empty string, not `undefined`.
-      return `grant store ${error.code}${error.message ? `: ${error.message}` : ""}`
+      return oneLine(`grant store ${error.code}${error.message ? `: ${error.message}` : ""}`)
   }
 }
 

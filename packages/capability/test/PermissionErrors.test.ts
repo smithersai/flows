@@ -62,6 +62,24 @@ describe("permission failures", () => {
     expect(isPermissionError("permission_denied")).toBe(false)
   })
 
+  it("escapes line endings in display text without changing the structured failure", () => {
+    const command = makeCapability("proc:spawn", "echo a\necho b")
+    const denied = permissionDenied(command, "first\r\nsecond")
+    const rendered = "permission_denied: proc:spawn:echo a\\necho b: first\\r\\nsecond"
+    expect(formatError(denied)).toBe(rendered)
+    const projected = toPlatformError({ module: "ChildProcessSpawner", method: "spawn", error: denied })
+    expect(projected.reason).toMatchObject({ description: rendered })
+    expect(Option.getOrThrow(fromPlatformError(projected))).toBe(denied)
+    expect(Index.Capability.format(command)).toBe("proc:spawn:echo a\necho b")
+  })
+
+  it("keeps request ids and store messages on one line", () => {
+    expect(formatError(permissionRequired({ requestId: "r\r2", capability, tier: "sealed" })))
+      .toBe("permission_required: fs:write:/workspace/out.txt (tier sealed, request r\\r2)")
+    expect(formatError(new GrantStoreError({ code: "journal_failed", message: "a\nb\r\nc\u2028d\u2029e" })))
+      .toBe("grant store journal_failed: a\\nb\\r\\nc\\u2028d\\u2029e")
+  })
+
   it("renders each failure as one line", () => {
     expect(formatError(permissionRequired({ requestId: "req-1", capability, tier: "sealed" })))
       .toBe("permission_required: fs:write:/workspace/out.txt (tier sealed, request req-1)")
