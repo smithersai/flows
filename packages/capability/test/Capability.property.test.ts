@@ -73,6 +73,21 @@ const globFreePattern = FastCheck.oneof(
 ).filter((text) => text.length > 0)
 
 describe("Capability properties", () => {
+  it("classifies the same descendant consistently for absolute and relative paths", () => {
+    const segment = FastCheck.constantFrom("a", "file.txt", "nested", "name-with-dash")
+    FastCheck.assert(
+      FastCheck.property(FastCheck.array(segment, { minLength: 1, maxLength: 12 }), (segments) => {
+        const root = { workspaceRoot: "/workspace" }
+        const suffix = segments.join("/")
+        for (const prefix of ["", "./", "/workspace/", "/workspace/tmp/../"]) {
+          expect(Capability.tierOf(capability("fs:write", prefix + suffix), root)).toBe("compensable")
+        }
+        expect(Capability.tierOf(capability("fs:write", "/workspace-alt/" + suffix), root)).toBe("irreversible")
+      }),
+      params
+    )
+  })
+
   it("a glob-free pattern matches exactly its own literal resource and nothing one character away", () => {
     FastCheck.assert(
       FastCheck.property(

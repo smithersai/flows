@@ -22,6 +22,9 @@ export interface Divergence {
 }
 
 const canonicalValue = (value: unknown): string => {
+  // JSON turns all non-finite numbers into null. Keep their spellings
+  // unquoted so they also remain distinct from the corresponding strings.
+  if (typeof value === "number" && !Number.isFinite(value)) return String(value)
   if (value === null || typeof value !== "object") {
     return JSON.stringify(value) ?? "undefined"
   }

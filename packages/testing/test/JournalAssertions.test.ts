@@ -80,6 +80,19 @@ describe("Divergence", () => {
     })
   })
 
+  it.each([NaN, Infinity, -Infinity])("distinguishes nested %s from null and its string form", (value) => {
+    const journal = (n: unknown) => [{ ...entries[0]!, value: { samples: [n] } }]
+    expect(Option.isNone(firstDivergence(journal(value), journal(value)))).toBe(true)
+    for (const other of [null, String(value), value === Infinity ? -Infinity : Infinity]) {
+      expect(Option.getOrThrow(firstDivergence(journal(value), journal(other)))).toMatchObject({
+        index: 0,
+        field: "value",
+        expected: { samples: [value] },
+        actual: { samples: [other] }
+      })
+    }
+  })
+
   it("returns none for equal journals and fails assertions with the typed divergence", async () => {
     expect(firstDivergence(entries, [...entries])).toEqual(Option.none())
     const result = await exit(assertNoDivergence(entries, [{ ...entries[0]!, kind: "other" }, ...entries.slice(1)]))
