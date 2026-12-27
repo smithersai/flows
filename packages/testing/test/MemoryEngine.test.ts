@@ -55,3 +55,13 @@ it.scoped("replays each unsealed race independently of matching step and branch 
     expect(yield* engine.resume(result.executionId)).toMatchObject({ status: "completed", value: 5 })
     expect(runs).toBe(5)
   }))
+
+it.scoped("indexes an idempotency key first supplied when joining by execution id", () =>
+  Effect.gen(function*() {
+    const engine = yield* MemoryEngine.make(yield* MemoryEngine.makeStore())
+    const flow = { name: "aliases", steps: [] }
+    const first = yield* engine.run({ flow, payload: "original", executionId: "explicit" })
+    const alias = { flow, payload: "other", idempotencyKey: "late" }
+    expect(yield* engine.run({ ...alias, executionId: "explicit" })).toEqual(first)
+    expect(yield* engine.run(alias)).toEqual(first)
+  }))

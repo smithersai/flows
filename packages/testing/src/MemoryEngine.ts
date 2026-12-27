@@ -428,7 +428,11 @@ const claimExecution = (
     }
     const executionId = joinedId ?? options.executionId ?? `memory-${nextExecutionId}`
     const existing = state.executions.get(executionId)
-    if (existing !== undefined) return [existing, state] as const
+    if (existing !== undefined) {
+      if (options.idempotencyKey === undefined || joinedId !== undefined) return [existing, state] as const
+      const idempotencyIndex = new Map(state.idempotencyIndex).set(options.idempotencyKey, executionId)
+      return [existing, { ...state, idempotencyIndex }] as const
+    }
 
     const execution: StoredExecution = {
       executionId,
