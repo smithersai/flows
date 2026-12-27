@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- The synchronous Digest service now reports unsupported algorithms as typed argument errors.
 - Ordered work inside continuations and prevented lane merges from creating dependency cycles.
 - Preserved planned references and collection inputs, checked callee effects against the caller and rejected attempts to enumerate symbolic results.
 

@@ -25,6 +25,7 @@ import { Sha256 } from "@smthrs/crypto"
 import * as Crypto from "effect/Crypto"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
+import * as PlatformError from "effect/PlatformError"
 import * as Schema from "effect/Schema"
 import { sha256 } from "./internal/sha256.ts"
 
@@ -45,7 +46,14 @@ export const crypto: Crypto.Crypto = Crypto.make({
   randomBytes: () => {
     throw new Error("@smthrs/core/Digest provides hashing only; supply a platform Crypto layer for randomness")
   },
-  digest: (_algorithm, data) => Effect.succeed(sha256(data))
+  digest: (algorithm, data) =>
+    algorithm === "SHA-256"
+      ? Effect.succeed(sha256(data))
+      : Effect.fail(PlatformError.badArgument({
+        module: "Crypto",
+        method: "digest",
+        description: `Unsupported digest algorithm ${algorithm}. Supply a platform Crypto layer for this algorithm.`
+      }))
 })
 
 /**

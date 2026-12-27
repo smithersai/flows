@@ -64,3 +64,9 @@ describe("Digest", () => {
       expect(() => Digest.crypto.nextIntUnsafe()).toThrow(/hashing only/)
     }))
 })
+
+it.effect("reports an unsupported digest algorithm through the platform error channel", () =>
+  Effect.gen(function*() {
+    const error = yield* Effect.flip(Digest.crypto.digest("SHA-512", new Uint8Array()))
+    expect(error.reason).toMatchObject({ _tag: "BadArgument", module: "Crypto", method: "digest" })
+  }))
