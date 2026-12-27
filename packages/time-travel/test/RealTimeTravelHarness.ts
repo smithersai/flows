@@ -17,6 +17,7 @@ import * as AttemptStore from "@smthrs/run-store/AttemptStore"
 import type { OwnerId } from "@smthrs/run-store/Ownership"
 import * as RunStore from "@smthrs/run-store/RunStore"
 import * as CacheStore from "@smthrs/step-cache/CacheStore"
+import type * as Crypto from "effect/Crypto"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
@@ -162,7 +163,7 @@ type StepEffect = Effect.Effect<string>
 
 const flowWiring = (
   runtime: FlowRuntime.FlowRuntime["Service"],
-  implementation: Layer.Layer<never, never, Action.Implementations | FlowRuntime.FlowRuntime>
+  implementation: Layer.Layer<never, never, Action.Implementations | FlowRuntime.FlowRuntime | Crypto.Crypto>
 ) =>
   implementation.pipe(
     Layer.provideMerge(Action.layerImplementations),

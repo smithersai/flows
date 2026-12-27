@@ -37,8 +37,10 @@ const destination = createServer((_request, response) => {
   response.writeHead(200, { "content-type": "text/plain" })
   response.end("redirect destination")
 })
-const origin = createServer((_request, response) => {
-  response.writeHead(302, {
+const statuses = [301, 302, 303, 307, 308]
+const origin = createServer((request, response) => {
+  const status = statuses.find((code) => request.url === `/redirect/${code}`)
+  response.writeHead(status ?? 404, {
     location: `http://127.0.0.1:${destinationPort}/must-not-be-hit`
   })
   response.end()
@@ -56,24 +58,26 @@ afterAll(async () => {
 })
 
 describe("BunHost redirect contract", () => {
-  it.effect("does not follow a 302 redirect to a second origin", () =>
-    Effect.gen(function*() {
-      destinationHits = 0
-      const response = yield* (
-        Effect.gen(function*() {
-          const client = yield* HttpClient
-          const response = yield* client.execute(
-            HttpClientRequest.get(`http://127.0.0.1:${originPort}/redirect`)
-          )
-          yield* response.text
-          return { location: response.headers.location, status: response.status }
-        }).pipe(Effect.provide(BunHost.layer))
-      )
+  for (const status of statuses) {
+    it.effect(`returns a ${status} without requesting the second origin`, () =>
+      Effect.gen(function*() {
+        destinationHits = 0
+        const response = yield* (
+          Effect.gen(function*() {
+            const client = yield* HttpClient
+            const response = yield* client.execute(
+              HttpClientRequest.get(`http://127.0.0.1:${originPort}/redirect/${status}`)
+            )
+            yield* response.text
+            return { location: response.headers.location, status: response.status }
+          }).pipe(Effect.provide(BunHost.layer))
+        )
 
-      expect(response).toEqual({
-        location: `http://127.0.0.1:${destinationPort}/must-not-be-hit`,
-        status: 302
-      })
-      expect(destinationHits).toBe(0)
-    }))
+        expect(response).toEqual({
+          location: `http://127.0.0.1:${destinationPort}/must-not-be-hit`,
+          status
+        })
+        expect(destinationHits).toBe(0)
+      }))
+  }
 })

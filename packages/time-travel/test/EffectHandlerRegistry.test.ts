@@ -505,7 +505,7 @@ describe("EffectHandlerRegistry", () => {
       expect(owners).toEqual([boundaryAuthority.owner])
     }))
 
-  it.effect("rejects invalid and unfenceable boundary descriptions before resolving the journal", () =>
+  it.effect("rejects invalid and unfenceable boundary descriptions before writing to the journal", () =>
     Effect.gen(function*() {
       const base = {
         id: "invalid-boundary",
@@ -540,7 +540,11 @@ describe("EffectHandlerRegistry", () => {
         code: "invalid",
         message: "irreversible effect invalid-boundary requires an idempotency key"
       })
-    }))
+    }).pipe(
+      Effect.provideService(Journal.Journal, Journal.makeNoop({
+        emitDurable: () => Effect.die("invalid descriptions must not reach the journal")
+      }))
+    ))
 
   it.effect("reports a succeeded-boundary persistence failure after the action has completed", () =>
     Effect.gen(function*() {

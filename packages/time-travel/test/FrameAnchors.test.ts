@@ -93,6 +93,35 @@ describe("the snapshot projector", () => {
       ])
     }))
 
+  it.effect("agrees with a backward lookup for every four-event history under either page size", () =>
+    Effect.gen(function*() {
+      // 0 records a plan, 1 sets a pointer, 2 carries the previous pointer.
+      for (let code = 0; code < 3 ** 4; code++) {
+        const kinds = Array.from({ length: 4 }, (_, i) => Math.floor(code / 3 ** i) % 3)
+        const history: Array<Fixture> = kinds.map((kind, i) => ({
+          seq: 3 * i,
+          eventType: kind === 0 ? "flows.engine.plan-recorded" : "flows.engine.snapshot-identified",
+          payload: kind === 0 ? { digest: "p" + i } : kind === 1 ? { snapshotId: "c" + i } : { carried: true }
+        }))
+        const expected = kinds.flatMap((kind, i) => {
+          const pointer = kinds.lastIndexOf(1, i)
+          if (kind === 0 || pointer === -1) return []
+          const plan = kinds.lastIndexOf(0, i)
+          return [{
+            runId: "run",
+            frame: { lineageId, seq: 3 * i },
+            changeId: "c" + pointer,
+            ...(plan === -1 ? {} : { planDigest: "p" + plan })
+          }]
+        })
+        for (const pageSize of [1, 2]) {
+          const { snapshots, state } = yield* projectInto(history, { pageSize })
+          expect(snapshots).toEqual(expected)
+          expect(state.anchors).toBe(expected.length)
+        }
+      }
+    }))
+
   it.effect("ignores unrelated events but fails closed on malformed known events", () =>
     Effect.gen(function*() {
       const unrelated = yield* projectInto([
