@@ -129,22 +129,31 @@ export const make = (fs: ZenFsPromisesLike): FileSystem.FileSystem =>
     makeDirectory: (path, options) =>
       Effect.asVoid(
         Effect.tryPromise({
-          try: () => fs.mkdir(path, { recursive: options?.recursive ?? false }),
+          try: () =>
+            fs.mkdir(path, {
+              recursive: options?.recursive ?? false,
+              ...(options?.mode === undefined ? {} : { mode: options.mode })
+            }),
           catch: platformError("makeDirectory", path)
         })
       ),
-    readDirectory: (path) =>
-      Effect.tryPromise({ try: () => fs.readdir(path), catch: platformError("readDirectory", path) }),
+    readDirectory: (path, options) =>
+      Effect.tryPromise({
+        try: () => fs.readdir(path, { recursive: options?.recursive ?? false }),
+        catch: platformError("readDirectory", path)
+      }),
     stat: (path) =>
       Effect.map(
         Effect.tryPromise({ try: () => fs.stat(path), catch: platformError("stat", path) }),
         fileInfo
       ),
     realPath: (path) =>
-      Effect.as(
-        Effect.tryPromise({ try: () => fs.stat(path), catch: platformError("realPath", path) }),
-        path
-      ),
+      fs.realpath !== undefined
+        ? Effect.tryPromise({ try: () => fs.realpath!(path), catch: platformError("realPath", path) })
+        : Effect.as(
+          Effect.tryPromise({ try: () => fs.stat(path), catch: platformError("realPath", path) }),
+          path
+        ),
     remove: (path, options) =>
       Effect.tryPromise({
         try: () =>
@@ -154,17 +163,28 @@ export const make = (fs: ZenFsPromisesLike): FileSystem.FileSystem =>
           }),
         catch: platformError("remove", path)
       }),
-    access: (path) =>
-      Effect.asVoid(
-        Effect.tryPromise({ try: () => fs.stat(path), catch: platformError("access", path) })
-      ),
+    access: (path, options) => {
+      // The Node-compatible access flags are R_OK = 4, W_OK = 2 and F_OK = 0.
+      const mode = (options?.readable ? 4 : 0) | (options?.writable ? 2 : 0)
+      if (fs.access !== undefined) {
+        return Effect.tryPromise({ try: () => fs.access!(path, mode), catch: platformError("access", path) })
+      }
+      if (mode !== 0) {
+        return Effect.fail(PlatformError.badArgument({
+          module: "FileSystem",
+          method: "access",
+          description: "the filesystem backend cannot check access modes"
+        }))
+      }
+      return Effect.asVoid(Effect.tryPromise({ try: () => fs.stat(path), catch: platformError("access", path) }))
+    },
     /**
      * `makeNoop` hardcodes `exists` to `false` (it does not derive it from
      * `access` the way `make` does), so it has to be overridden explicitly.
      */
     exists: (path) =>
-      Effect.match(
-        Effect.tryPromise({ try: () => fs.stat(path), catch: platformError("exists", path) }),
-        { onFailure: () => false, onSuccess: () => true }
+      Effect.tryPromise({ try: () => fs.stat(path), catch: platformError("exists", path) }).pipe(
+        Effect.as(true),
+        Effect.catch((error) => error.reason._tag === "NotFound" ? Effect.succeed(false) : Effect.fail(error))
       )
   })

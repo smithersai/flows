@@ -26,8 +26,10 @@ export interface ZenFsPromisesLike {
     data: Uint8Array,
     options?: { readonly flag?: string; readonly mode?: number }
   ) => Promise<void>
-  readonly mkdir: (path: string, options?: { readonly recursive?: boolean }) => Promise<unknown>
-  readonly readdir: (path: string) => Promise<Array<string>>
+  readonly mkdir: (path: string, options?: { readonly recursive?: boolean; readonly mode?: number }) => Promise<unknown>
+  readonly readdir: (path: string, options?: { readonly recursive?: boolean }) => Promise<Array<string>>
+  readonly realpath?: (path: string) => Promise<string>
+  readonly access?: (path: string, mode?: number) => Promise<void>
   readonly stat: (path: string) => Promise<ZenFsStatsLike>
   readonly rm: (
     path: string,

@@ -56,6 +56,22 @@ Because the slices are structural, Node's own `node:fs/promises` satisfies
 `ZenFsPromisesLike` — which is what the test suite runs the filesystem contract
 against.
 
+The adapter forwards directory modes and recursive listings to the backend.
+It uses `realpath` and `access` when supplied. With only `stat`, `realPath`
+checks existence and returns the original path, while `access` rejects explicit
+read or write checks. A missing path makes `exists` return false. Other
+filesystem failures propagate to the caller.
+
+The spawner expects a `run` method. If the interpreter exposes `exec`,
+pass an adapter that preserves the interpreter receiver and returns the
+captured output and exit code.
+
+```ts
+const bash = {
+  run: (command: string, options?: { cwd?: string; env?: Record<string, string> }) => interpreter.exec(command, options)
+}
+```
+
 ## What just-bash cannot do
 
 The spawner is honest about the gap between an interpreter and a process table.

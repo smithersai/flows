@@ -7,8 +7,8 @@
 /**
  * The slice of a `just-bash` interpreter instance this module depends on.
  *
- * Satisfied by the `Bash` class exported from the **`just-bash`** npm package
- * (`new Bash({ fs })`). We take an instance rather than the package so the
+ * For an interpreter with an `exec` method, supply a `run` adapter that calls
+ * `interpreter.exec(command, options)`. We take a structural adapter so the
  * browser bundle owns construction — mounting the interpreter on the *same*
  * virtual filesystem `BrowserFileSystem` adapts — and so tests can hand
  * us a stub.
