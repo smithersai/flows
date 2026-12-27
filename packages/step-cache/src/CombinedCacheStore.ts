@@ -6,6 +6,7 @@
  * (`reference/bazel/.../remote/CombinedCache.java`, lines 230-303): consult the
  * disk cache, fall back to the remote cache only on a miss, and write what the
  * remote returned back into the disk cache so the next lookup is local.
+ * Exact historical replay hits are returned without changing the local head.
  *
  * **Publication order is the caller's job, not this store's.** A cache entry
  * must never be observable in the shared tier while an artifact it references
@@ -75,6 +76,14 @@ export const make = (options: Options): CacheStore.Service => {
       if (Option.isSome(cached)) return cached
       const shared = yield* remote.get(keyDigest, options)
       if (Option.isNone(shared)) return shared
+      // An exact replay hit can be a historical ledger row. There is no
+      // ledger-only put, so promoting it would overwrite the meaning of a
+      // later unfenced read on this machine.
+      const fence = options?.recordedBy
+      if (
+        fence !== undefined && shared.value.recordedRunId === fence.runId &&
+        shared.value.recordedEventSeq === fence.eventSeq
+      ) return shared
       // Write-back, exactly as `downloadActionResultFromRemote` does: the
       // shared entry becomes a local row so this machine's next lookup — and
       // every sibling run on it — is a local hit.
@@ -87,7 +96,7 @@ export const make = (options: Options): CacheStore.Service => {
       // over a local `Conflict` would be a cache collision the caller cannot
       // detect. If the winner is already gone again, the remote entry is the
       // only row anyone holds and stands.
-      const durable = yield* local.get(keyDigest)
+      const durable = yield* local.get(keyDigest, options)
       return Option.isSome(durable) ? durable : shared
     })
   )

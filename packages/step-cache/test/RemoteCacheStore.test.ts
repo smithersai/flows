@@ -98,12 +98,14 @@ describe("lookups", () => {
   it.effect("refuses malformed provenance before issuing a GET", () =>
     Effect.gen(function*() {
       const tier = tierOf(() => new Response(JSON.stringify(entry), { status: 200 }))
-      for (const recordedBy of [
-        { runId: "", eventSeq: 0 },
-        { runId: "run-1", eventSeq: -1 },
-        { runId: "run-1", eventSeq: 1.5 },
-        { runId: "run-1", eventSeq: Number.MAX_SAFE_INTEGER + 1 }
-      ]) {
+      for (
+        const recordedBy of [
+          { runId: "", eventSeq: 0 },
+          { runId: "run-1", eventSeq: -1 },
+          { runId: "run-1", eventSeq: 1.5 },
+          { runId: "run-1", eventSeq: Number.MAX_SAFE_INTEGER + 1 }
+        ]
+      ) {
         const exit = yield* Effect.flatMap(tier.store, (store) => store.get(entry.keyDigest, { recordedBy })).pipe(
           Effect.exit
         )

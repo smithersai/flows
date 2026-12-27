@@ -243,7 +243,7 @@ const EvictFence = Schema.Struct({
 })
 
 /**
- * Refuses a malformed eviction fence before any statement or request is
+ * Refuses a malformed replay or eviction fence before any statement or request is
  * issued. A fence naming an empty run or a sequence number no journal can
  * record is a compare-and-swap no row could ever satisfy; running it anyway
  * would misreport the caller's mistake as an ordinary "nothing matched".
@@ -258,7 +258,7 @@ export const validateFence = (
     ? Effect.void
     : Schema.decodeUnknownEffect(EvictFence)(fence).pipe(
       Effect.asVoid,
-      Effect.mapError((cause) => error("invalid_cache", "eviction fence violates the persistence contract", cause))
+      Effect.mapError((cause) => error("invalid_cache", "cache fence violates the persistence contract", cause))
     )
 
 const validateEntry = (entry: CacheEntry): Effect.Effect<void, CacheStoreError> =>
@@ -318,6 +318,7 @@ export const make: Effect.Effect<Service, never, DurableWriter | SqlClient.SqlCl
       yield* Effect.annotateCurrentSpan({ keyDigest })
       yield* validateKey(keyDigest)
       const recordedBy = options?.recordedBy
+      yield* validateFence(recordedBy)
       if (recordedBy !== undefined) {
         // The ledger row is the durable evidence a replay of that exact event
         // must read; the head is only the fallback for entries recorded under

@@ -105,6 +105,46 @@ const durableTier = (
 }
 
 describe("lookups", () => {
+  it.effect("keeps an exact replay result out of the mutable local head", () =>
+    Effect.gen(function*() {
+      const local = tier()
+      const remote = tier()
+      const combined = CombinedCacheStore.make({ local: local.store, remote: remote.store })
+      const recordedBy = { runId: entry.recordedRunId, eventSeq: entry.recordedEventSeq }
+      yield* remote.store.put(entry)
+      expect(yield* combined.get(entry.keyDigest, { recordedBy })).toEqual(Option.some(entry))
+      expect(local.calls).toEqual(["get"])
+      yield* remote.store.evict(entry.keyDigest)
+      const next = { ...entry, result: "next", recordedEventSeq: entry.recordedEventSeq + 1 }
+      yield* remote.store.put(next)
+      expect(yield* combined.get(entry.keyDigest)).toEqual(Option.some(next))
+    }))
+
+  it.effect("retains the replay selector when a fallback loses its write-back", () =>
+    Effect.gen(function*() {
+      const recordedBy = { runId: entry.recordedRunId, eventSeq: entry.recordedEventSeq }
+      const fallback = { ...entry, result: "remote", recordedEventSeq: entry.recordedEventSeq + 1 }
+      const local = tier()
+      const remote = tier()
+      yield* remote.store.put(fallback)
+      let first = true
+      const combined = CombinedCacheStore.make({
+        local: {
+          ...local.store,
+          get: (_, options) => {
+            if (first) {
+              first = false
+              return Effect.succeed(Option.none())
+            }
+            return Effect.succeed(Option.some(options?.recordedBy === recordedBy ? entry : fallback))
+          },
+          put: () => Effect.succeed({ _tag: "Conflict" as const })
+        },
+        remote: remote.store
+      })
+      expect(yield* combined.get(entry.keyDigest, { recordedBy })).toEqual(Option.some(entry))
+    }))
+
   it.effect("answers from the local tier without touching the remote one", () =>
     Effect.gen(function*() {
       const local = tier()

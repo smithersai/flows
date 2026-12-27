@@ -23,10 +23,18 @@ pnpm add @smthrs/step-cache
 The root exports these namespaces, also available from matching
 `@smthrs/step-cache/*` subpaths.
 
-| Namespace    | Public exports                                                                                                                                                                            |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CacheStore` | `CacheStoreErrorCode`, `CacheStoreError`, `CacheEntry`, and `PutResult`; `Service` / `CacheStore` operations `get`, `put`, and `evict`; `make`, `makeNoop`, `layerNoop`, and SQL `layer`. |
-| `Migrations` | `set` (the namespaced migration set for `flows_step_cache`), `run`, and prerequisite `layer`.                                                                                             |
+| Namespace            | Public exports                                                                                                                                                                            |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CacheStore`         | `CacheStoreErrorCode`, `CacheStoreError`, `CacheEntry`, and `PutResult`; `Service` / `CacheStore` operations `get`, `put`, and `evict`; `make`, `makeNoop`, `layerNoop`, and SQL `layer`. |
+| `Migrations`         | `set` (the namespaced migration set for `flows_step_cache`), `run`, and prerequisite `layer`.                                                                                             |
+| `CacheStoreMetrics`  | Lookup and publication counters, including `hit` and `miss`.                                                                                                                              |
+| `CombinedCacheStore` | `make` and `layer` for local-first lookups and remote publication.                                                                                                                        |
+| `RemoteCacheStore`   | `make` and `layer` for HTTP-backed entries.                                                                                                                                               |
+
+A combined lookup checks the local store first. On a miss, an exact remote
+match for `recordedBy` is returned without replacing the local head. A
+fallback hit can populate the head. If a concurrent writer wins, the retry
+keeps the original selector.
 
 The root is written against the driver-neutral `@smthrs/database` contract and
 bundles for the browser. The test double binds a Node SQLite database, so it
@@ -41,11 +49,15 @@ one database; `@smthrs/engine-store/Migrations` composes all four migration
 sets, and `@smthrs/engine-store/test/TestStores` is the in-memory bundle.
 
 ```ts
+import { DurableWriter } from "@smthrs/database"
 import * as NodeDatabase from "@smthrs/database/node/NodeDatabase"
 import { CacheStore, Migrations } from "@smthrs/step-cache"
 import { Effect, Layer } from "effect"
 
-const database = NodeDatabase.layer({ filename: "flows.db" })
+const database = Layer.provideMerge(
+  DurableWriter.layer(),
+  NodeDatabase.layer({ filename: "flows.db" })
+)
 const cache = CacheStore.layer.pipe(
   Layer.provide(Layer.provideMerge(Migrations.layer, database))
 )

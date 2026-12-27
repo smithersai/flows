@@ -107,6 +107,16 @@ const recordingDatabase = (deletes: Array<string>): DatabaseDecorator =>
   )
 
 describe("CacheStore", () => {
+  it.effect("rejects malformed replay selectors before falling back to the head", () =>
+    migrated(Effect.gen(function*() {
+      const store = yield* CacheStore
+      yield* store.put(entry)
+      for (const recordedBy of [{ runId: "", eventSeq: 0 }, { runId: "run", eventSeq: -1 }]) {
+        const failure = yield* Effect.flip(store.get(entry.keyDigest, { recordedBy }))
+        expect(failure.code).toBe("invalid_cache")
+      }
+    })))
+
   it.effect("returns none for a cache miss", () =>
     Effect.gen(function*() {
       const result = yield* migrated(Effect.gen(function*() {
