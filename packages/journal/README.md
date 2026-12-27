@@ -35,12 +35,12 @@ The root exports these namespaces, also available from matching
 | Namespace      | Public exports                                                                                                                                                                                                             |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `JournalEvent` | Branded schema/types `RunId`, `Seq`, `SourceId`, and `SourceSeq`; input/committed schemas `Input` and `Entry`; deterministic `makeEventId`.                                                                                |
-| `Journal`      | `Journal` / `Service` operations `emitLossy`, `emitDurable`, `transact`, `stream`, `entries`, `changes`, `project`, and `flush`; typed errors, receipts, and read options; constructors and no-op layer.                   |
+| `Journal`      | `Journal` / `Service` operations `emitLossy`, `emitDurable`, `emitDurableUnfenced`, `transact`, `stream`, `entries`, `changes`, `project`, `flush`, `checkpoint`, `latestCheckpoint`, and `compact`.                       |
 | `SqlJournal`   | `SqlJournalOptions` and database-backed `layer(options)` with explicit lossy and durable channels.                                                                                                                         |
 | `Projection`   | Reproducible `Projection` model and identity constructor `make`.                                                                                                                                                           |
 | `Redaction`    | The payload redaction applied to journal entries before they are written.                                                                                                                                                  |
 | `OwnerId`      | `OwnerId` — `hostId`, `pid`, `nonce` — the fencing token `emitDurable` accepts. Defined here because the journal is what it fences; `@smthrs/run-store`'s `Ownership` re-exports it alongside the arbitration built on it. |
-| `Migrations`   | `set` (the namespaced migration set for `flows_journal_events`), `run`, and prerequisite `layer`.                                                                                                                          |
+| `Migrations`   | `set` (the namespaced migration set for events and checkpoints), `run`, and prerequisite `layer`.                                                                                                                          |
 
 The root is written against the driver-neutral `@smthrs/database` contract
 and bundles for the browser. The test doubles bind a Node SQLite database, so
@@ -51,25 +51,26 @@ they live under explicit subpaths:
 | `@smthrs/journal/test/TestJournal` | **Node only.** `TestJournalOptions` and `layer(options?)`, providing a migrated in-memory `Journal`. `@smthrs/run-store/test/TestRunStore` and `@smthrs/step-cache/test/TestCacheStore` provide theirs; `@smthrs/engine-store/test/TestStores` provides all four over ONE database. |
 | `@smthrs/journal/test/Notifying`   | `Order`, `Hook`, `wrap`, and `layer` inject before/after notifications around Effect-valued service operations.                                                                                                                                                                     |
 
-The single `migrations/0001_initial` module creates this package's table.
-`Migrations.run` and `Migrations.layer` install it alone; an application that
+`migrations/0001_initial` and `migrations/0002_checkpoints` create the journal event and checkpoint tables.
+`Migrations.run` and `Migrations.layer` install those tables. An application that
 also needs run, cache, or engine tables composes `Migrations.set` with the
 other packages' sets through `@smthrs/database`'s `Migrations`, which is what
 `@smthrs/engine-store/Migrations` already does.
 
 ```ts
+import * as DurableWriter from "@smthrs/database/DurableWriter"
 import * as NodeDatabase from "@smthrs/database/node/NodeDatabase"
 import { Journal, JournalEvent, Migrations, SqlJournal } from "@smthrs/journal"
 import { Effect, Layer } from "effect"
 
-const database = NodeDatabase.layer({ filename: "flows.db" })
+const database = Layer.provideMerge(DurableWriter.layer(), NodeDatabase.layer({ filename: ":memory:" }))
 const journalLayer = SqlJournal.layer({ capacity: 1024, overflow: "reject" }).pipe(
   Layer.provide(Layer.provideMerge(Migrations.layer, database))
 )
 
 const program = Effect.gen(function*() {
   const journal = yield* Journal.Journal
-  return yield* journal.emitDurable({
+  return yield* journal.emitDurableUnfenced({
     runId: "run-1" as JournalEvent.RunId,
     sourceId: "engine" as JournalEvent.SourceId,
     eventType: "run.created",
@@ -80,7 +81,10 @@ const program = Effect.gen(function*() {
 
 `Seq` is canonical per-run replay order; `SourceSeq` identifies producer
 retries. Rejected and dropped admissions may consume either sequence, so gaps
-are valid.
+are valid. Pages and streams on this journal instance pause before earlier
+queued entries until they settle. Call `flush` before reading the complete
+local history. The standalone example uses `emitDurableUnfenced`. For owned
+runs pass the current owner to `emitDurable(input, owner)`.
 
 `@smthrs/run-store`'s `RunStore` and `AttemptStore` (with `DurableEngineState`
 in `@smthrs/engine-store`) hold the executable authoritative state today; it is

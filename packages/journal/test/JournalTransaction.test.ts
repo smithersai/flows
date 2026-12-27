@@ -230,3 +230,47 @@ describe("Journal.emitLossy against an open transaction", () => {
       }))
   )
 })
+
+describe("Journal concurrent admission", () => {
+  for (const channel of ["emitDurableUnfenced", "emitLossy"] as const) {
+    effect(
+      `allows a nested durable write while an external ${channel} waits for SQL`,
+      () =>
+        withStack(Effect.gen(function*() {
+          const journal = yield* Journal
+          const run = runId(channel)
+          const release = yield* Deferred.make<void>()
+          const external = yield* Deferred.await(release).pipe(
+            Effect.andThen(journal[channel](allocatedInput(run, sourceId("external"), "external", {}))),
+            Effect.forkChild({ startImmediately: true })
+          )
+          const transaction = yield* journal.transact(Effect.gen(function*() {
+            yield* Deferred.succeed(release, undefined)
+            yield* Effect.yieldNow
+            yield* journal.emitDurableUnfenced(allocatedInput(run, sourceId("inside"), "inside", {}))
+          })).pipe(Effect.timeout("1 second"), Effect.forkChild({ startImmediately: true }))
+          yield* TestClock.adjust("1 second")
+          yield* Fiber.join(transaction)
+          yield* Fiber.join(external)
+          yield* journal.flush
+          const page = yield* journal.entries({ runId: run, limit: 2 })
+          expect(page.entries.map((entry) => entry.seq)).toEqual([0, 1])
+        }))
+    )
+  }
+
+  effect("does not page past an earlier queued entry while the writer is busy", () =>
+    withStack(Effect.gen(function*() {
+      const journal = yield* Journal
+      const run = runId("queued-first")
+      yield* journal.transact(Effect.gen(function*() {
+        yield* journal.emitLossy(allocatedInput(run, sourceId("a"), "first", {}))
+        yield* journal.emitDurableUnfenced(allocatedInput(run, sourceId("b"), "second", {}))
+        const page = yield* journal.entries({ runId: run, limit: 2 })
+        expect(page.entries).toHaveLength(0)
+      }))
+      yield* journal.flush
+      const page = yield* journal.entries({ runId: run, limit: 2 })
+      expect(page.entries.map((entry) => entry.eventType)).toEqual(["first", "second"])
+    })))
+})

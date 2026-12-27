@@ -30,7 +30,6 @@ import * as PubSub from "effect/PubSub"
 import * as Queue from "effect/Queue"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
-import * as Semaphore from "effect/Semaphore"
 import * as Stream from "effect/Stream"
 import * as SqlClient from "effect/unstable/sql/SqlClient"
 import type * as SqlError from "effect/unstable/sql/SqlError"
@@ -68,8 +67,7 @@ const UnknownFromJsonString = Schema.fromJsonString(Schema.Unknown)
  *
  * The attempt runs post-commit in the fiber that crossed the threshold, so
  * keep `capture` to storage reads. It must not emit through this journal:
- * the triggering durable emit still holds the allocation permit, and a
- * nested emit would deadlock on it.
+ * a nested emit can trigger another capture during compaction.
  *
  * A failed or refused attempt — a live stream behind the boundary, a
  * capture failure — is logged at warning, damped for `entryThreshold`
@@ -414,10 +412,26 @@ export const layer = (
         sourceEvents: initialized.sourceEvents,
         flushWaiters: new Set()
       }
-      // A lazy floor read yields to the SQL driver. Keep that read and the
-      // following in-memory allocation in one critical section, or two first
-      // emits can both observe the same durable floor before either raises it.
-      const allocation = yield* Semaphore.make(1)
+      // A lossy row may still be waiting for the writer when a later
+      // durable row commits. Keep a per-run barrier until it settles.
+      const outstanding = new Map<RunId, Set<Seq>>()
+      const staleRuns = new Map<RunId, number>()
+      const release = ({ runId, seq }: QueuedEntry): void => {
+        const pending = outstanding.get(runId)
+        pending?.delete(seq)
+        if (pending?.size === 0) outstanding.delete(runId)
+      }
+      const barrier = (runId: RunId, after: number): number => {
+        const pending = outstanding.get(runId)
+        if (pending !== undefined) {
+          // Admission always raises the sequence floor, so insertion order
+          // is sequence order. A cursor may already exclude earlier rows.
+          for (const seq of pending) {
+            if (seq > after) return seq
+          }
+        }
+        return Infinity
+      }
 
       /**
        * Raises the in-process seq allocation floor for a run.
@@ -535,7 +549,7 @@ export const layer = (
           sourceId: input.sourceId,
           eventType: input.eventType
         }).pipe(Effect.andThen(
-          allocation.withPermit(Effect.flatMap(Clock.currentTimeMillis, (emittedAtMs) =>
+          Effect.flatMap(Clock.currentTimeMillis, (emittedAtMs) =>
             Effect.flatMap(
               Effect.suspend(() => Effect.fromResult(prepare(input, emittedAtMs))),
               (prepared) =>
@@ -544,9 +558,14 @@ export const layer = (
                   (floors) =>
                     Effect.fromResult(
                       Result.gen(function*() {
+                        if (state.status !== "open") {
+                          return yield* Result.fail(error("journal_closed", "journal is closed"))
+                        }
                         const { metaJson, payloadJson, validated } = prepared
                         const key = sourceKey(validated.runId, validated.sourceId)
-                        const nextSourceSeq = floors.sourceSeq
+                        // Never hold a permit across SQL. Recheck both floors and
+                        // claim synchronously after the last possible suspension.
+                        const nextSourceSeq = Math.max(floors.sourceSeq, state.sourceSequences.get(key) ?? 0)
                         const sourceSeq: SourceSeq = validated.sourceSeq ?? (nextSourceSeq as SourceSeq)
                         if (
                           !Number.isSafeInteger(sourceSeq) ||
@@ -577,7 +596,7 @@ export const layer = (
                             status: existing.status
                           } satisfies EmitReceipt
                         }
-                        const nextSeq = floors.seq
+                        const nextSeq = Math.max(floors.seq, state.sequences.get(validated.runId) ?? 0)
                         if (
                           !Number.isSafeInteger(nextSeq) ||
                           nextSeq < 0 ||
@@ -617,6 +636,7 @@ export const layer = (
                             evicted.sourceId,
                             evicted.sourceSeq
                           )
+                          release(evicted)
                           state.sourceEvents.delete(evictedIdentity)
                           state.pending = Math.max(0, state.pending - 1)
                         }
@@ -640,6 +660,9 @@ export const layer = (
                           metaJson,
                           status: "pending"
                         })
+                        const pending = outstanding.get(queued.runId) ?? new Set<Seq>()
+                        pending.add(seq)
+                        outstanding.set(queued.runId, pending)
                         state.pending += 1
                         if (evicted !== undefined) {
                           return {
@@ -660,7 +683,7 @@ export const layer = (
                       })
                     )
                 )
-            ))).pipe(Effect.tap((receipt) => Metric.update(JournalMetrics.lossy[receipt._tag], 1)))
+            )).pipe(Effect.tap((receipt) => Metric.update(JournalMetrics.lossy[receipt._tag], 1)))
         ))
       )
 
@@ -698,6 +721,7 @@ export const layer = (
           if (!Number.isSafeInteger(after) || after < -1) {
             return yield* Effect.fail(error("invalid_event", "after must be a canonical sequence or undefined"))
           }
+          const before = barrier(pageOptions.runId, after)
           const rows = yield* sql<JournalRow>`
             SELECT run_id, seq, event_id, source_id, source_seq, emitted_at_ms,
               event_type, payload_json, meta_json
@@ -726,11 +750,16 @@ export const layer = (
               })
             )
           }
-          const page = rows.slice(0, pageOptions.limit)
+          // A pending entry may settle while the query runs, or new
+          // entries may be admitted while it waits on a transaction.
+          const stop = Math.min(before, barrier(pageOptions.runId, after))
+          const visible = rows.findIndex((row) => Number(row.seq) >= stop)
+          const count = visible === -1 ? rows.length : visible
+          const page = rows.slice(0, Math.min(count, pageOptions.limit))
           const entries = yield* Effect.forEach(page, decodeRow)
           return {
             entries,
-            hasMore: rows.length > pageOptions.limit
+            hasMore: count > pageOptions.limit
           } satisfies EntriesPage
         })
       )
@@ -1114,11 +1143,12 @@ export const layer = (
           const key = sourceKey(runId, sourceId)
           const seq = state.sequences.get(runId)
           const sourceSeq = state.sourceSequences.get(key)
-          if (seq !== undefined && sourceSeq !== undefined) {
+          const stale = staleRuns.get(runId)
+          if (stale === undefined && seq !== undefined && sourceSeq !== undefined) {
             return Effect.succeed({ seq, sourceSeq })
           }
           return Effect.all({
-            seq: seq === undefined ? nextDurable("seq", runId, undefined) : Effect.succeed(seq),
+            seq: stale !== undefined || seq === undefined ? nextDurable("seq", runId, undefined) : Effect.succeed(seq),
             sourceSeq: nextDurable("source_seq", runId, sourceId)
           }).pipe(
             Effect.mapError((cause) => error("sink_failed", "could not read journal allocation floor", cause)),
@@ -1133,6 +1163,7 @@ export const layer = (
                   error("invalid_event", "journal sequence is outside the allocatable safe integer range")
                 )
               }
+              if (stale !== undefined && staleRuns.get(runId) === stale) staleRuns.delete(runId)
               const currentSeq = Math.max(floors.seq, state.sequences.get(runId) ?? 0)
               const currentSourceSeq = Math.max(floors.sourceSeq, state.sourceSequences.get(key) ?? 0)
               state.sequences.set(runId, currentSeq)
@@ -1210,16 +1241,19 @@ export const layer = (
           runId: input.runId,
           sourceId: input.sourceId,
           eventType: input.eventType
-        }).pipe(Effect.andThen(allocation.withPermit(Effect.flatMap(Clock.currentTimeMillis, (emittedAtMs) =>
+        }).pipe(Effect.andThen(Effect.flatMap(Clock.currentTimeMillis, (emittedAtMs) =>
           Effect.flatMap(Effect.fromResult(prepare(input, emittedAtMs)), ({ metaJson, payloadJson, validated }) =>
             Effect.uninterruptibleMask((restore) =>
               restore(writer.write(Effect.gen(function*() {
                 const key = sourceKey(validated.runId, validated.sourceId)
+                // Read both floors before claiming either. Concurrent lossy
+                // admission can raise both during any SQL suspension.
+                const durableSource = validated.sourceSeq === undefined
+                  ? yield* nextDurable("source_seq", validated.runId, validated.sourceId)
+                  : 0
+                const durableSeq = yield* nextDurable("seq", validated.runId, undefined)
                 const sourceSeq: SourceSeq = validated.sourceSeq ??
-                  (Math.max(
-                    yield* nextDurable("source_seq", validated.runId, validated.sourceId),
-                    state.sourceSequences.get(key) ?? 0
-                  ) as SourceSeq)
+                  (Math.max(durableSource, state.sourceSequences.get(key) ?? 0) as SourceSeq)
                 if (
                   !Number.isSafeInteger(sourceSeq) ||
                   sourceSeq < 0 ||
@@ -1230,7 +1264,7 @@ export const layer = (
                   )
                 }
                 const seq = Math.max(
-                  yield* nextDurable("seq", validated.runId, undefined),
+                  durableSeq,
                   state.sequences.get(validated.runId) ?? 0
                 ) as Seq
                 if (!Number.isSafeInteger(seq) || seq === Number.MAX_SAFE_INTEGER) {
@@ -1293,7 +1327,7 @@ export const layer = (
               Effect.mapError((cause) =>
                 isJournalError(cause) ? cause : error("sink_failed", "durable journal write failed", cause)
               )
-            ))))))
+            )))))
 
       const emitDurable: Service["emitDurable"] = Effect.fn("Journal.emitDurable")((
         input: Input,
@@ -1600,6 +1634,7 @@ export const layer = (
       ): void => {
         for (let index = 0; index < commits.length; index++) {
           const queued = batch[index]!
+          release(queued)
           const commit = commits[index]!
           retain(
             sourceEventKey(queued.runId, queued.sourceId, queued.sourceSeq),
@@ -1614,10 +1649,14 @@ export const layer = (
         }
       }
 
+      // Scope close waits for *all* accepted batches, whereas a public
+      // flush reports the first failure even when later work is pending.
+      const drained = Deferred.makeUnsafe<void>()
       const settle = (count: number): void => {
         state.pending = Math.max(0, state.pending - count)
         if (state.pending === 0) {
           completeFlushWaiters(Effect.void)
+          if (state.status === "closing") Deferred.doneUnsafe(drained, Effect.void)
         }
       }
 
@@ -1628,13 +1667,14 @@ export const layer = (
       const failSink = (cause: JournalError, batch: ReadonlyArray<QueuedEntry>): void => {
         for (const queued of batch) {
           const identity = sourceEventKey(queued.runId, queued.sourceId, queued.sourceSeq)
-          // Allocation is serialized until this batch settles, so no newer
-          // admission can replace this exact identity before the deletion.
-          state.sourceEvents.delete(identity)
+          release(queued)
+          // A competing writer can have advanced several rows. Refresh
+          // on the next admission without dropping local reservations.
+          if (cause.code === "sequence_conflict") staleRuns.set(queued.runId, state.lossEpoch)
+          if (state.sourceEvents.get(identity)?.status === "pending") state.sourceEvents.delete(identity)
         }
         state.sinkFailure = cause
         state.lossEpoch += 1
-        state.pending = Math.max(0, state.pending - batch.length)
         // A waiter that is already registered is the flush the loss belongs
         // to, so reporting it there spends the report; only a loss nobody was
         // waiting on is left for the next flush to pick up.
@@ -1642,6 +1682,7 @@ export const layer = (
           state.flushedLossEpoch = state.lossEpoch
         }
         completeFlushWaiters(Effect.fail(cause))
+        settle(batch.length)
         for (const subscribers of wakes.values()) {
           for (const wake of subscribers) {
             PubSub.publishUnsafe(wake, undefined)
@@ -1675,15 +1716,13 @@ export const layer = (
             }),
             Effect.tap(() => Effect.sync(() => settle(batch.length))),
             Effect.catch((cause) => Effect.sync(() => failSink(cause, batch))),
-            // Defects only: an interruption is scope closure, and it must end
-            // the writer rather than be reported as a lost batch.
-            Effect.catchDefect((defect) =>
-              Effect.sync(() =>
-                failSink(
-                  error("sink_failed", "journal writer failed", Cause.die(defect)),
-                  batch
-                )
-              )
+            // The scope stops the writer only after all batches settle.
+            // A sink can itself interrupt a write before then. Report that
+            // loss and release its reservations just like a failed write.
+            Effect.catchCause((cause) =>
+              state.status === "closed" && Cause.hasInterruptsOnly(cause)
+                ? Effect.failCause(cause)
+                : Effect.sync(() => failSink(error("sink_failed", "journal writer failed", cause), batch))
             )
           )
         )
@@ -1699,7 +1738,8 @@ export const layer = (
           yield* Effect.sync(() => {
             state.status = "closing"
           })
-          yield* Effect.ignore(flushInternal)
+          if (state.pending > 0) yield* Deferred.await(drained)
+          staleRuns.clear()
           yield* Effect.sync(() => {
             state.status = "closed"
           })

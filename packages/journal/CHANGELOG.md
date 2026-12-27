@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Prevented concurrent journal admissions from blocking writes inside open transactions.
+- Kept local replay cursors behind pending rows and refreshed allocation after sequence conflicts.
+- Released queued rows on sink interruption and drained remaining batches at scope close after a failure.
+
 ### Breaking Changes
 
 - The stores and `SqlJournal` now require Effect's `SqlClient` service plus

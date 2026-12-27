@@ -54,12 +54,22 @@ const runJournal = <A, E>(
     Effect.scoped
   )
 
-const gateWrites = (gate: Deferred.Deferred<void>): Layer.Layer<DurableWriter, never, DurableWriter> =>
+const gateWrites = (
+  gate: Deferred.Deferred<void>,
+  failFirst = false
+): Layer.Layer<DurableWriter, never, DurableWriter> =>
   Layer.effect(
     DurableWriter,
     Effect.gen(function*() {
       const writer = yield* DurableWriter
-      const write: WriterService["write"] = (effect) => Deferred.await(gate).pipe(Effect.andThen(writer.write(effect)))
+      let first = failFirst
+      const write: WriterService["write"] = (effect) => {
+        if (first) {
+          first = false
+          return Effect.fail(new DatabaseError({ code: "io", cause: new Error("sink unavailable") }))
+        }
+        return Deferred.await(gate).pipe(Effect.andThen(writer.write(effect)))
+      }
       return DurableWriter.of({ write })
     })
   )
@@ -1235,44 +1245,50 @@ describe("Journal", () => {
       ).toBe("journal_closed")
     }))
 
-  effect("drains accepted events when the journal scope closes", () => {
-    const run = runId("scope-drain")
-    const gate = Deferred.makeUnsafe<void>()
-    const emitted = Deferred.makeUnsafe<void>()
+  for (const failFirst of [false, true]) {
+    effect(`drains accepted events at scope close (prior loss: ${failFirst})`, () => {
+      const run = runId("scope-drain")
+      const gate = Deferred.makeUnsafe<void>()
+      const emitted = Deferred.makeUnsafe<void>()
 
-    return Effect.gen(function*() {
-      const sql = yield* Effect.service(SqlClient.SqlClient)
-      const closing = yield* Effect.scoped(
-        Effect.gen(function*() {
-          const journal = yield* Journal
-          yield* journal.emitLossy(
-            input(run, sourceId("producer"), "before-close", { ok: true })
-          )
-          yield* Deferred.succeed(emitted, undefined)
-        }).pipe(
-          Effect.provide(
-            SqlJournal.layer({ capacity: 4, overflow: "reject" }).pipe(
-              Layer.provide(gateWrites(gate))
+      return Effect.gen(function*() {
+        const sql = yield* Effect.service(SqlClient.SqlClient)
+        const closing = yield* Effect.scoped(
+          Effect.gen(function*() {
+            const journal = yield* Journal
+            if (failFirst) {
+              yield* journal.emitLossy(input(run, sourceId("producer"), "lost", {}))
+              yield* Effect.yieldNow
+            }
+            yield* journal.emitLossy(
+              input(run, sourceId("producer"), "before-close", { ok: true })
+            )
+            yield* Deferred.succeed(emitted, undefined)
+          }).pipe(
+            Effect.provide(
+              SqlJournal.layer({ capacity: 4, overflow: "reject" }).pipe(
+                Layer.provide(gateWrites(gate, failFirst))
+              )
             )
           )
-        )
-      ).pipe(Effect.forkChild({ startImmediately: true }))
-      yield* Deferred.await(emitted)
-      yield* Effect.yieldNow
-      expect(closing.pollUnsafe()).toBeUndefined()
+        ).pipe(Effect.forkChild({ startImmediately: true }))
+        yield* Deferred.await(emitted)
+        yield* Effect.yieldNow
+        expect(closing.pollUnsafe()).toBeUndefined()
 
-      yield* Deferred.succeed(gate, undefined)
-      yield* Fiber.join(closing)
-      const rows = yield* sql<{ readonly seq: number }>`
+        yield* Deferred.succeed(gate, undefined)
+        yield* Fiber.join(closing)
+        const rows = yield* sql<{ readonly seq: number }>`
           SELECT seq FROM flows_journal_events WHERE run_id = ${run}
         `
-      expect(rows.map((row) => row.seq)).toEqual([0])
-    }).pipe(
-      Effect.ensuring(Deferred.succeed(gate, undefined)),
-      Effect.provide(migratedDatabase()),
-      Effect.scoped
-    )
-  })
+        expect(rows.map((row) => row.seq)).toEqual([failFirst ? 1 : 0])
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(gate, undefined)),
+        Effect.provide(migratedDatabase()),
+        Effect.scoped
+      )
+    })
+  }
 
   effect("deduplicates a retried source event id", () => {
     const run = runId("dedupe")
@@ -1461,12 +1477,20 @@ describe("Journal", () => {
           ) VALUES (
             'sequence-conflict', 1, 'external', 'external', 0, 0,
             'external', '{}', 'null'
+          ), (
+            'sequence-conflict', 2, 'external2', 'external', 1, 0,
+            'external', '{}', 'null'
           )
         `
         yield* journal.emitLossy(
           input(runId("sequence-conflict"), sourceId("other-producer"), "event", {})
         )
         expect((yield* Effect.flip(journal.flush)).code).toBe("sequence_conflict")
+        const next = yield* journal.emitLossy(
+          input(runId("sequence-conflict"), sourceId("other-producer"), "retry", {})
+        )
+        expect(next.seq).toBe(3)
+        yield* journal.flush
       }).pipe(
         Effect.provide(SqlJournal.layer({ capacity: 4, overflow: "reject" })),
         Effect.provide(migratedDatabase())
@@ -1594,6 +1618,112 @@ describe("span attributes", () => {
         expect(span?.attributes.get("sourceId")).toBe("source-span")
         expect(span?.attributes.get("eventType")).toBe("step.started")
       })
+    )
+  })
+})
+
+describe("Queued journal settlement", () => {
+  effect("resumes a live stream in order when the first write was queued", () => {
+    const gate = Deferred.makeUnsafe<void>()
+    const waiting = Deferred.makeUnsafe<void>()
+    const database = Layer.provideMerge(
+      Layer.effect(
+        DurableWriter,
+        Effect.map(DurableWriter, (writer) => {
+          let first = true
+          const write: WriterService["write"] = (body) => {
+            if (!first) return writer.write(body)
+            first = false
+            return Deferred.succeed(waiting, undefined).pipe(
+              Effect.andThen(Deferred.await(gate)),
+              Effect.andThen(writer.write(body))
+            )
+          }
+          return DurableWriter.of({ write })
+        })
+      ),
+      TestDatabase.layer
+    )
+    return Effect.gen(function*() {
+      const journal = yield* Journal
+      const run = runId("stream-in-order")
+      yield* journal.emitLossy(input(run, sourceId("queued"), "first", {}))
+      yield* Deferred.await(waiting)
+      yield* journal.emitDurableUnfenced(input(run, sourceId("durable"), "second", {}))
+      const seen: Array<number> = []
+      const follower = yield* journal.stream({ runId: run }).pipe(
+        Stream.take(2),
+        Stream.runForEach((entry) =>
+          Effect.sync(() => {
+            seen.push(entry.seq)
+          })
+        ),
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* Effect.yieldNow
+      expect(seen).toEqual([])
+      yield* Deferred.succeed(gate, undefined)
+      yield* journal.flush
+      yield* Fiber.join(follower)
+      expect(seen).toEqual([0, 1])
+    }).pipe(
+      Effect.ensuring(Deferred.succeed(gate, undefined)),
+      Effect.provide(journalLayer({ capacity: 4, overflow: "reject" }, database)),
+      Effect.scoped
+    )
+  })
+
+  effect("settles each failed batch on close without retrying it", () =>
+    Effect.gen(function*() {
+      let writes = 0
+      const database = Layer.provideMerge(
+        Layer.succeed(DurableWriter)(DurableWriter.of({
+          write: () => {
+            writes += 1
+            return Effect.fail(new DatabaseError({ code: "io", cause: new Error("sink unavailable") }))
+          }
+        })),
+        TestDatabase.layer
+      )
+      yield* Effect.scoped(
+        Effect.gen(function*() {
+          const journal = yield* Journal
+          for (let index = 0; index < 3; index++) {
+            yield* journal.emitLossy(input(runId("close-outage"), sourceId("source"), "event", { index }))
+          }
+        }).pipe(Effect.provide(journalLayer({ capacity: 4, overflow: "reject", batchSize: 1 }, database)))
+      )
+      expect(writes).toBe(3)
+    }))
+
+  effect("releases a batch interrupted by its sink and drains the next one", () => {
+    const database = Layer.provideMerge(
+      Layer.effect(
+        DurableWriter,
+        Effect.map(DurableWriter, (writer) => {
+          let first = true
+          const write: WriterService["write"] = (body) => {
+            if (!first) return writer.write(body)
+            first = false
+            return Effect.interrupt
+          }
+          return DurableWriter.of({ write })
+        })
+      ),
+      TestDatabase.layer
+    )
+    return Effect.gen(function*() {
+      const journal = yield* Journal
+      const run = runId("interrupted-batch")
+      yield* journal.emitLossy(input(run, sourceId("queued"), "lost", {}))
+      expect((yield* Effect.flip(journal.flush)).code).toBe("sink_failed")
+      yield* journal.emitLossy(input(run, sourceId("queued"), "next", {}))
+      yield* journal.flush
+      const page = yield* journal.entries({ runId: run, limit: 2 })
+      expect(page.entries.map((entry) => entry.eventType)).toEqual(["next"])
+    }).pipe(
+      Effect.provide(journalLayer({ capacity: 4, overflow: "reject" }, database)),
+      Effect.scoped
     )
   })
 })
