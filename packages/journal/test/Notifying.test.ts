@@ -30,6 +30,30 @@ describe("Notifying", () => {
       expect(log).toEqual(["lookup:before:1", "lookup:after:1", "ready:before:0", "ready:after:0"])
     }))
 
+  it.effect("wraps inherited methods once with their original receiver and skips getters", () =>
+    Effect.gen(function*() {
+      class Counter {
+        #count = 0
+        get unused() {
+          throw new Error("must not be evaluated")
+        }
+        increment(amount: number) {
+          return Effect.sync(() => this.#count += amount)
+        }
+      }
+      class Service extends Counter {
+        override increment(amount: number) {
+          return super.increment(amount * 2)
+        }
+      }
+      const log: Array<string> = []
+      const service = new Service()
+      const wrapped = Notifying.wrap(service, record(log))
+      expect(yield* wrapped.increment(3)).toBe(6)
+      expect(yield* service.increment(1)).toBe(8)
+      expect(log).toEqual(["increment:before:1", "increment:after:1"])
+    }))
+
   it.effect("skips the `after` firing when the delegated operation fails", () =>
     Effect.gen(function*() {
       const log: Array<string> = []

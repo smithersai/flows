@@ -15,6 +15,13 @@ describe("Key", () => {
     expect(decode({ b: 2, a: 1 })).toBe(decode({ a: 1, b: 2 }))
   })
 
+  it("matches the versioned digest of canonical UTF-8 bytes", () => {
+    // Independent SHA-256 vector for {"a":{"x":0,"y":"café"},"z":[true,null]} without a trailing newline.
+    expect(decode({ z: [true, null], a: { y: "café", x: -0 } })).toBe(
+      "key1_4bd195c828deb7246090dcde4264a0138eb1bc53e7d05e381363259bf6905ef0"
+    )
+  })
+
   it("keeps distinct JSON values distinct", () => {
     expect(decode({ value: 1 })).not.toBe(decode({ value: "1" }))
     expect(decode([1, 2])).not.toBe(decode([2, 1]))

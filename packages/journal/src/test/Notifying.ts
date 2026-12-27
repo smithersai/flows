@@ -69,7 +69,21 @@ export type Hook = (
  */
 export const wrap = <S extends object>(service: S, hook: Hook): S => {
   const wrapped: Record<string, unknown> = {}
-  for (const key of Object.keys(service)) {
+  const keys = new Set(Object.keys(service))
+  // Class methods are non-enumerable. Inspect descriptors so walking the
+  // chain neither invokes getters nor wraps an overridden method twice.
+  const seen = new Set(Object.getOwnPropertyNames(service))
+  let prototype: object | null = Object.getPrototypeOf(service)
+  while (prototype !== null && prototype !== Object.prototype) {
+    for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(prototype))) {
+      if (key !== "constructor" && !seen.has(key) && typeof descriptor.value === "function") {
+        keys.add(key)
+      }
+      seen.add(key)
+    }
+    prototype = Object.getPrototypeOf(prototype)
+  }
+  for (const key of keys) {
     const value = (service as Record<string, unknown>)[key]
     if (Effect.isEffect(value)) {
       wrapped[key] = hook(key, "before", []).pipe(

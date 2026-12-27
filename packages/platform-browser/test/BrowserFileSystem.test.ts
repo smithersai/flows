@@ -211,6 +211,28 @@ describe("BrowserFileSystem error mapping", () => {
       })
     }))
 
+  it.effect("preserves exact backend stat metadata, including zero timestamps", () =>
+    Effect.gen(function*() {
+      for (const mtimeMs of [0, Date.UTC(2024, 0, 2, 3, 4, 5, 678)]) {
+        const fileSystem = BrowserFileSystem.make({
+          ...throwingFs(new Error("unexpected operation")),
+          stat: async () => ({
+            size: 17,
+            mode: 0o640,
+            mtimeMs,
+            isFile: () => true,
+            isDirectory: () => false,
+            isSymbolicLink: () => false
+          })
+        })
+        const info = yield* fileSystem.stat("/metadata")
+        expect(info.type).toBe("File")
+        expect(Number(info.size)).toBe(17)
+        expect(info.mode).toBe(0o640)
+        expect(Option.getOrThrow(info.mtime).getTime()).toBe(mtimeMs)
+      }
+    }))
+
   it.effect("reports SymbolicLink and Unknown for stats that are neither file nor directory", () =>
     Effect.gen(function*() {
       const stats = (kind: "link" | "other"): BrowserFileSystem.ZenFsStatsLike => ({

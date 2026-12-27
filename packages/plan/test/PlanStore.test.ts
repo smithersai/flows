@@ -112,6 +112,28 @@ describe("PlanStore", () => {
       expect(failure).toMatchObject({ code: "invalid_plan" })
     }))
 
+  it.effect("rolls back an entire generation on a late duplicate and permits retry", () =>
+    Effect.gen(function*() {
+      const base = yield* withCrypto(samplePlan())
+      const grown = yield* withCrypto(
+        Plan.append(base, [draft("late", { inputs: [{ _tag: "Pending", from: "child" }] })])
+      )
+      // Insert the new node and its dependency first, then collide with a recorded id.
+      const conflict = {
+        ...grown,
+        nodes: [...grown.nodes, { ...base.nodes[0]!, generation: grown.generation }]
+      }
+      yield* withStore((store) =>
+        Effect.gen(function*() {
+          yield* store.record(base, 1)
+          expect(yield* Effect.flip(store.append(conflict))).toMatchObject({ code: "constraint" })
+          expect(Option.getOrThrow(yield* store.get(base.planId))).toEqual(base)
+          yield* store.append(grown)
+          expect(Option.getOrThrow(yield* store.get(base.planId))).toEqual(grown)
+        })
+      )
+    }))
+
   it.effect("refuses an append that re-inserts a node id the plan already holds", () =>
     Effect.gen(function*() {
       const plan = yield* withCrypto(samplePlan())
