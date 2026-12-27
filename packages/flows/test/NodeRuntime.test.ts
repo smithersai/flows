@@ -250,6 +250,32 @@ describe("the supported Node SQLite composition", () => {
     expect(existsSync(filename)).toBe(false)
   })
 
+  it("releases registration resources on startup failure and permits a fresh boot", async () => {
+    const failure = new Error("registration failed")
+    const events: Array<string> = []
+    const config = { ...options("retry"), filename: join(directory, "retry.sqlite") }
+    const registration = Layer.effectDiscard(Effect.gen(function*() {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => events.push("acquired")),
+        () => Effect.sync(() => events.push("released"))
+      )
+      return yield* Effect.fail(failure)
+    }))
+    const boot = (register: Layer.Layer<never, Error>) =>
+      NodeRuntime.layer(config, StepBoundary.layer, WorkspaceSandbox.layerFileSystem(), register).pipe(
+        Layer.provide(host)
+      )
+    const program = Effect.sync(() => events.push("started"))
+
+    const error = await Effect.runPromise(program.pipe(Effect.provide(boot(registration)), Effect.flip))
+    expect(error).toBe(failure)
+    expect(events).toEqual(["acquired", "released"])
+    expect(existsSync(config.filename)).toBe(true)
+
+    await Effect.runPromise(program.pipe(Effect.provide(boot(Layer.empty))))
+    expect(events).toEqual(["acquired", "released", "started"])
+  })
+
   it("migrates, runs, shuts down, and resumes a parked run over one file", async () => {
     // ---------------------------------------------------------------- scope 1
     // Migrate, register, drive one flow to completion, park a second.
