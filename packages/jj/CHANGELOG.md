@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Node and Bun snapshots preserve the description without opening an editor when the message is omitted.
+- CLI output preserves UTF-8 characters across stream chunks. Synchronous launch errors now return a typed failure.
+- The browser adapter rejects empty revisions before adding a workspace.
+
 ### Changed
 
 - `Jj`'s error channel is now honest about the capability kernel: every method

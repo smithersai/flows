@@ -251,8 +251,11 @@ export const make = (options: BrowserJjOptions): Jj => {
         invoke("diff", "jj diff", { op: "diff", root, from, to }),
         (ok) => stringField("diff", ok, "diff")
       ),
-    workspaceAdd: (name, path, revision) =>
-      Effect.asVoid(
+    workspaceAdd: (name, path, revision) => {
+      if (revision === "") {
+        return Effect.fail(new JjError({ code: "invalid_ref", message: "jj workspaceAdd: empty revision string" }))
+      }
+      return Effect.asVoid(
         // The frozen ABI has no revision field on `workspaceAdd`, so a pinned
         // add is the add followed by a workspace-scoped restore: every op
         // carries its own `root`, and rooting the restore at the NEW lane's
@@ -265,7 +268,8 @@ export const make = (options: BrowserJjOptions): Jj => {
               ? Effect.void
               : Effect.asVoid(invoke("restore", "jj restore", { op: "restore", root: path, changeId: revision }))
         )
-      ),
+      )
+    },
     workspaceForget: (name) =>
       Effect.asVoid(invoke("workspaceForget", "jj workspace forget", { op: "workspaceForget", root, name })),
     status: () =>

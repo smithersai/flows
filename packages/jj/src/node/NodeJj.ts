@@ -52,14 +52,20 @@ const requireRevision = (method: string, revision: string): Effect.Effect<string
 /** Runs `jj` with argv (never a shell string) in `cwd`. */
 const jj = (method: string, args: ReadonlyArray<string>, cwd?: string): Effect.Effect<string, JjError> =>
   Effect.callback<Output, JjError>((resume) => {
-    const child = ChildProcess.spawn("jj", [...args], { cwd, stdio: ["ignore", "pipe", "pipe"] })
+    let child: ChildProcess.ChildProcess
+    try {
+      child = ChildProcess.spawn("jj", [...args], { cwd, stdio: ["ignore", "pipe", "pipe"] })
+    } catch (cause) {
+      resume(Effect.fail(new JjError({ code: "unknown", message: `jj ${method}: could not start jj`, cause })))
+      return
+    }
     let stdout = ""
     let stderr = ""
-    child.stdout?.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8")
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk
     })
-    child.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8")
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr += chunk
     })
     child.on("error", (error: NodeJS.ErrnoException) =>
       resume(Effect.fail(
@@ -80,16 +86,17 @@ const jj = (method: string, args: ReadonlyArray<string>, cwd?: string): Effect.E
 // == operations
 
 /**
- * `jj` snapshots the working copy on every command, so a snapshot is a describe
- * of the current change followed by a `new` to open a fresh one. The change id
- * returned is the one just closed — the state callers will `restore` to.
+ * The log command snapshots the working copy. Only describe the change when
+ * given a message, since a bare describe opens an editor. Read the current
+ * change id before opening a fresh change.
  */
 const snapshot = (message?: string) =>
-  jj("snapshot", message === undefined ? ["describe", "--quiet"] : ["describe", "-m", message, "--quiet"]).pipe(
-    Effect.andThen(jj("snapshot", ["log", "-r", "@", "--no-graph", "-T", "change_id.short()"])),
-    Effect.tap(() => jj("snapshot", ["new", "--quiet"])),
-    Effect.map((changeId) => ({ changeId: changeId.trim() }))
-  )
+  Effect.gen(function*() {
+    if (message !== undefined) yield* jj("snapshot", ["describe", `--message=${message}`, "--quiet"])
+    const changeId = yield* jj("snapshot", ["log", "-r", "@", "--no-graph", "-T", "change_id.short()"])
+    yield* jj("snapshot", ["new", "--quiet"])
+    return { changeId: changeId.trim() }
+  })
 
 const restore = (changeId: string) =>
   Effect.asVoid(

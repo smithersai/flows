@@ -42,8 +42,9 @@ importing the contract never resolves a `node:` built-in.
 
 The Node adapter spawns the `jj` executable. Check `jj --version` on your
 `PATH` and start in a Jujutsu working copy. This example prints its status.
-The [snapshot implementation](src/node/NodeJj.ts) also describes the current
-change and creates a new one, so try snapshots in a disposable repository.
+The [snapshot implementation](src/node/NodeJj.ts) records the current change
+and opens a new one. Calling `snapshot()` preserves the current description
+without opening an editor. Pass a message to replace the description.
 
 ```ts
 import { Jj } from "@smthrs/jj"

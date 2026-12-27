@@ -88,6 +88,19 @@ describe("BrowserJj over the fake ABI module", () => {
       ])
     }))
 
+  it.effect("rejects an empty workspace revision before creating the lane", () =>
+    Effect.gen(function*() {
+      const stderr: Array<string> = []
+      const jj = BrowserJj.make({
+        wasm: fakeFlowsJjWasm({ response: OK_ALL }),
+        fs: slice,
+        onStderr: (text) => stderr.push(text)
+      })
+      const error = yield* Effect.flip(jj.workspaceAdd("lane", "/lane1", ""))
+      expect(error).toMatchObject({ code: "invalid_ref" })
+      expect(stderr).toEqual([])
+    }))
+
   it.effect("pins a revisioned workspace add with a restore rooted at the new lane", () =>
     Effect.gen(function*() {
       const stderr: Array<string> = []
