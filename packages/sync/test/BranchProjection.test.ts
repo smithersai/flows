@@ -100,6 +100,31 @@ describe("BranchProjection", () => {
     expect(inOrder.messages.map((message) => message.text)).toEqual(["first", "second", "third"])
   })
 
+  it("closes every subset of a seven-row journal under every possible next delivery", () => {
+    const rows = [
+      command({ seq: 0, commandId: "a", args: "first" }),
+      command({ seq: 1, commandId: "b", name: "rename", args: "old", target: "title" }),
+      entry({ seq: 2, payload: null }),
+      command({ seq: 3, commandId: "c", args: "second" }),
+      command({ seq: 4, commandId: "d", name: "rename", args: "new", target: "title", participantId: "bob" }),
+      command({ seq: 5, commandId: "e", name: "write", args: "note", target: "note" }),
+      entry({ seq: 6, eventType: "flows/engine/step", payload: {} })
+    ]
+
+    // Each mask represents the set of delivered rows, folded in canonical
+    // order. The empty mask and all 128 × 7 transitions cover every finite
+    // delivery sequence over this journal, including arbitrarily many retries.
+    const states = Array.from(
+      { length: 1 << rows.length },
+      (_, mask) => BranchProjection.project(branchId, rows.filter((_, index) => (mask & (1 << index)) !== 0))
+    )
+    for (const [mask, state] of states.entries()) {
+      for (const [index, next] of rows.entries()) {
+        expect(BranchProjection.apply(state, next)).toEqual(states[mask | (1 << index)])
+      }
+    }
+  })
+
   it("ignores a redelivery of the cursor tip, so a resumed read replays nothing", () => {
     const applied = BranchProjection.project(branchId, [command({ seq: 4, commandId: "c1", args: "hello" })])
     const replayed = BranchProjection.apply(applied, command({ seq: 4, commandId: "c-other", args: "again" }))
@@ -116,6 +141,21 @@ describe("BranchProjection", () => {
 
     expect(state.seq).toBe(1)
     expect(state.messages).toHaveLength(1)
+  })
+
+  it("retains the first application of an id even if a later delivery changes its sequence and payload", () => {
+    // Unlike a redelivery of the same canonical row, these inconsistent
+    // records can advance the cursor but cannot rewrite an applied command.
+    const first = BranchProjection.project(branchId, [
+      command({ seq: 4, commandId: "edit", args: "original", target: "title" })
+    ])
+    const changed = (seq: number) =>
+      command({ seq, commandId: "edit", participantId: "bob", args: "changed", target: "note" })
+
+    const expected = structuredClone(first)
+    expect(BranchProjection.apply(first, changed(2))).toEqual(expected)
+    expect(BranchProjection.apply(first, changed(7))).toEqual({ ...expected, seq: 7 })
+    expect(first).toEqual(expected)
   })
 
   it("ignores entries belonging to another branch's run", () => {

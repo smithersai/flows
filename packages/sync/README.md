@@ -69,7 +69,11 @@ const program = Effect.gen(function*() {
 ```
 
 `Read` pages durable entries, then the client subscribes from exclusive
-per-run cursors. A non-contiguous journal sequence is valid; `SyncGapError`
+per-run cursors. The client requests each new page after consuming the
+previous one. If you stop mid-page, save the result of `yield* client.cursors`
+with your projection and pass those cursors to `subscribe` on restart.
+
+A non-contiguous journal sequence is valid. `SyncGapError`
 means the server skipped beyond the interval covered by the client's cursor.
 
 See the [sync reference](../../docs/pages/api/sync.md) and

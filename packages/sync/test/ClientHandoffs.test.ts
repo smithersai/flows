@@ -46,10 +46,11 @@ describe("Durable page handoff", () => {
       expect(reads).toEqual([])
       expect(yield* client.cursors).toEqual([])
     }))
-  it.effect("preserves requested scope and page size across a durable handoff", () =>
+  it.effect("advances the read cursor and preserves scope and page size across a durable handoff", () =>
     Effect.gen(function*() {
       const { client, reads } = yield* script([page([entry(1)], false), page([entry(6)])])
       yield* take(client, 2, { scope: single, cursors: [] })
+      expect(reads.map(({ cursors }) => cursors)).toEqual([[], [cursor(1)]])
       expect(reads.map(({ scope, limit }) => ({ scope, limit }))).toEqual([{ scope: single, limit: 256 }, {
         scope: single,
         limit: 256

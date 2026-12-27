@@ -27,7 +27,6 @@ const repositoryRoot = fileURLToPath(new URL("../../../", import.meta.url))
 const branchId = "process-recovery" as BranchProtocol.BranchId
 const runId = BranchProtocol.branchRunId(branchId)
 const entryCount = 300
-const firstPageConsumption = 128
 const timeoutMs = 120_000
 
 interface ServerHarness {
@@ -121,13 +120,15 @@ const connect = (port: number) =>
   })
 
 describe("sync recovery across a killed server process", () => {
-  it.effect(
-    "resumes a partially consumed 256-entry page without loss, projection duplicates, or command replay",
-    () =>
+  // Interrupt inside a bootstrap page, exactly at its boundary, and just
+  // after the next page has started delivering commands.
+  it.effect.each([128, 256, 257])(
+    "resumes after %i entries without loss, projection duplicates, or command replay",
+    (consumed) =>
       Effect.gen(function*() {
         const directory = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "flows-sync-process-recovery-")))
         const filename = join(directory, "sync.sqlite")
-        const cursorFilename = join(directory, "consumer-cursor.json")
+        const checkpointFilename = join(directory, "consumer-checkpoint.json")
         const servers: Array<ServerHarness> = []
         try {
           const firstServer = startServer("first", filename)
@@ -146,23 +147,28 @@ describe("sync recovery across a killed server process", () => {
                       cursors: [],
                       capability: firstReady.capability
                     }),
-                    firstPageConsumption
+                    consumed
                   )
                 )
                 const cursors = yield* client.cursors
-                // Kill the server while this client/socket scope is still live,
-                // after only half of its 256-entry bootstrap page was admitted.
+                // Kill the server while this client/socket scope is still live.
                 yield* Effect.promise(() => killHard(firstServer))
                 return { cursors, entries: Array.from(entries) }
               })
             )
           )
 
-          yield* Effect.promise(() => writeFile(cursorFilename, JSON.stringify(first.cursors)))
-          const persistedCursors = Schema.decodeUnknownSync(SyncProtocol.WorkspaceCursor)(
-            JSON.parse(yield* Effect.promise(() => readFile(cursorFilename, "utf8"))) as unknown
-          )
-          expect(persistedCursors).toEqual(first.cursors)
+          const checkpoint = {
+            cursors: first.cursors,
+            projection: BranchProjection.project(branchId, first.entries)
+          }
+          yield* Effect.promise(() => writeFile(checkpointFilename, JSON.stringify(checkpoint)))
+          const persisted = Schema.decodeUnknownSync(Schema.Struct({
+            cursors: SyncProtocol.WorkspaceCursor,
+            projection: BranchProjection.State
+          }))(JSON.parse(yield* Effect.promise(() => readFile(checkpointFilename, "utf8"))) as unknown)
+          expect(persisted).toEqual(checkpoint)
+          expect(persisted.projection.seq).toBe(consumed - 1)
 
           const secondServer = startServer("second", filename)
           servers.push(secondServer)
@@ -170,7 +176,7 @@ describe("sync recovery across a killed server process", () => {
           expect(secondReady).toMatchObject({
             mode: "second",
             durableCount: entryCount,
-            retry: { status: "duplicate" }
+            retry: { status: "duplicate", branchId, commandId: "command-0", seq: 0 }
           })
           const second = yield* (
             Effect.scoped(
@@ -180,25 +186,36 @@ describe("sync recovery across a killed server process", () => {
                   Stream.take(
                     client.subscribe({
                       scope: { _tag: "Run", runId },
-                      cursors: persistedCursors,
+                      cursors: persisted.cursors,
                       capability: secondReady.capability
                     }),
-                    entryCount - firstPageConsumption
+                    entryCount - consumed
                   )
                 )
-                return Array.from(entries)
+                return { cursors: yield* client.cursors, entries: Array.from(entries) }
               })
             )
           )
 
-          const all = [...first.entries, ...second]
-          const projection = BranchProjection.project(branchId, all)
-          expect(first.entries).toHaveLength(firstPageConsumption)
+          const all = [...first.entries, ...second.entries]
+          const projection = second.entries.reduce(BranchProjection.apply, persisted.projection)
+          expect(projection).toEqual(BranchProjection.project(branchId, all))
+          expect(projection.seq).toBe(entryCount - 1)
+          expect(second.cursors).toEqual([{ runId, afterSeq: projection.seq }])
+          expect(projection.messages).toEqual(
+            Array.from({ length: entryCount }, (_, seq) => ({
+              seq,
+              commandId: `command-${seq}`,
+              participantId: "recovery-client",
+              text: `message-${seq}`
+            }))
+          )
+          expect(first.entries).toHaveLength(consumed)
           expect(first.cursors).toEqual([{
             runId,
             afterSeq: first.entries[first.entries.length - 1]?.seq
           }])
-          expect(second).toHaveLength(entryCount - firstPageConsumption)
+          expect(second.entries).toHaveLength(entryCount - consumed)
           expect(all.map((entry) => entry.seq)).toEqual(
             Array.from({ length: entryCount }, (_, index) => index as JournalEvent.Seq)
           )

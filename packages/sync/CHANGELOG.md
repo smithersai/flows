@@ -1,5 +1,12 @@
 # @smthrs/sync
 
+## [Unreleased]
+
+### Fixed
+
+- The sync client now reads the next bootstrap page from the last consumed
+  position. Previously it could deliver the preceding page twice.
+
 ## [0.1.0] - 2026-08-05
 
 ### Added

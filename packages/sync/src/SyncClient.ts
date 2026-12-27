@@ -340,7 +340,9 @@ export const make = ({ client, maxFrameBytes = defaultMaxFrameBytes }: {
                     })
                   )
                 }
-                return Stream.concat(page, bootstrap())
+                // Building the next read snapshots the cursors. Defer it until
+                // this page has committed every entry to avoid reading it twice.
+                return Stream.concat(page, Stream.unwrap(Effect.sync(bootstrap)))
               })
             )
           )
