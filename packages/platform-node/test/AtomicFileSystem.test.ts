@@ -577,6 +577,10 @@ describe("Node atomic filesystem", () => {
         ["nested/?id.txt", undefined],
         ["**/*.[tl]??", undefined],
         ["**/*.[!l]??", undefined],
+        ["**/[l-m]*.txt", undefined],
+        ["**/[!l-m]*.txt", undefined],
+        ["**/*.txt", ["**/[m-t]*.txt"]],
+        ["nested/[literal", undefined],
         ["**/*.txt", ["**"]]
       ]
       const seed = async () => {
@@ -586,6 +590,7 @@ describe("Node atomic filesystem", () => {
         await writeFile(join(root, "nested", "mid.txt"), "")
         await writeFile(join(root, "nested", "deep", "low.txt"), "")
         await writeFile(join(root, "nested", "skip.log"), "")
+        await writeFile(join(root, "nested", "[literal"), "")
         return root
       }
       const matches = (
