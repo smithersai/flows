@@ -201,7 +201,7 @@ Replaying a succeeded attempt row also converges the cache: if a crash landed be
 
 A persisted `failed` attempt row replays by rethrowing the persisted domain failure — never by readmission, so `AttemptAdmissionRejected` marks only genuinely mid-flight (`running`) rows. The `Fail` errors were schema-encoded before persistence, so their `_tag` survives the JSON round trip and `RetryPolicy` non-retryable matching applies on replay (issue #59). The composition also implements the engine's `actionLatestAttempt` (attempt counter resumes from the persisted sequence) and degrades `actionRetryOrigin` to the earliest surviving attempt row when a retention job pruned attempt 1 (issue #69).
 
-See [Assembling a durable engine](../guides/durable-engine.md), [Implementation status](../architecture/implementation-status.md), and [Step keys](../concepts/step-keys.md).
+See [The shared durable layer](../pages/examples.md#the-shared-durable-layer), [Implementation status](../architecture/implementation-status.md), and [Step keys](../pages/data-structures.md#step-keys).
 
 ## Migrations and internal scheduling
 

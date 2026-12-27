@@ -87,4 +87,4 @@ The two channels also fail independently, and neither failure is permanent. A ba
 
 The root holds the journal and its contracts, written against the driver-neutral `@smthrs/database` service, and it bundles for the browser (`pnpm run browser`). The test doubles bind a Node SQLite database and are therefore imported from `@smthrs/journal/test/TestJournal` and `@smthrs/journal/test/Notifying`. See [browser support](../architecture/browser-support.md).
 
-See [Journal semantics](../concepts/journal.md), [Concurrency](../concepts/concurrency.md), and the [`@smthrs/engine-store` reference](engine-store.md).
+See [Journal entries](../pages/data-structures.md#journal-entries), [Claims and fencing](../pages/internals.md#claims-and-fencing), and the [`@smthrs/engine-store` reference](engine-store.md).

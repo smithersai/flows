@@ -15,7 +15,7 @@ authoritative per-area status table. Sections below that route engine policy
 to a "plugin" predate the bounded `@smthrs/plugin` cell-host kernel. That
 kernel dispatches configuration and the hooks owned by `@smthrs/agent`;
 it does not provide engine-wide lifecycle seams. Those remain injected services
-or constructor options — see [design decisions](design-decisions.md).
+or constructor options — see [design decisions](../pages/design-decisions.md#d5-host-access-is-closed-and-decorated).
 
 ## Ledger re-verification
 
