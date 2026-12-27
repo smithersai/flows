@@ -204,7 +204,12 @@ const diffLines = (expected: string, actual: string): string => {
 
 const edgePair = (edge: Edge): readonly [string, string] => "from" in edge ? [edge.from, edge.to] : edge
 
-const edgeName = ([from, to]: readonly [string, string]): string => `${from} -> ${to}`
+const edgeKey = ([from, to]: readonly [string, string]): string => JSON.stringify([from, to])
+
+const edgeName = ([from, to]: readonly [string, string]): string =>
+  from.includes(" -> ") || to.includes(" -> ")
+    ? `${JSON.stringify(from)} -> ${JSON.stringify(to)}`
+    : `${from} -> ${to}`
 
 const matches = (id: string, pattern: string): boolean => {
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*")
@@ -273,8 +278,8 @@ export const expectPlan = (plan: PlanLike): PlanAssertions => {
     edges: (pairs, options) => {
       const expected = pairs.map(edgePair).sort((left, right) => edgeName(left).localeCompare(edgeName(right)))
       const actual = Plan.make(plan).edges.map((edge) => [edge.from, edge.to] as const)
-      const actualNames = new Set(actual.map(edgeName))
-      const missing = expected.filter((pair) => !actualNames.has(edgeName(pair)))
+      const actualKeys = new Set(actual.map(edgeKey))
+      const missing = expected.filter((pair) => !actualKeys.has(edgeKey(pair)))
       if (missing.length > 0) {
         return fail(
           "missing_edge",
@@ -286,8 +291,8 @@ export const expectPlan = (plan: PlanLike): PlanAssertions => {
         )
       }
       if (options?.exact) {
-        const expectedNames = new Set(expected.map(edgeName))
-        const unexpected = actual.filter((pair) => !expectedNames.has(edgeName(pair)))
+        const expectedKeys = new Set(expected.map(edgeKey))
+        const unexpected = actual.filter((pair) => !expectedKeys.has(edgeKey(pair)))
         if (unexpected.length > 0) {
           return fail(
             "unexpected_edge",

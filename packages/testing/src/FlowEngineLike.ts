@@ -253,13 +253,14 @@ export const make = (): Effect.Effect<
     // after a delay (a timer, an external signal) costs one suspension rather
     // than an unbounded busy-poll that never yields the CPU to the sleeping
     // step.
-    const settlements = new Map<string, Deferred.Deferred<ExecutionResult>>()
+    const settlements = new Map<string, Deferred.Deferred<ExecutionResult, EngineSubjectError>>()
     let nextExecutionId = 0
 
-    const arm = (executionId: string): Effect.Effect<void> =>
-      Effect.sync(() => {
-        settlements.set(executionId, Deferred.makeUnsafe<ExecutionResult>())
-      })
+    const arm = (executionId: string) => {
+      const attempt = Deferred.makeUnsafe<ExecutionResult, EngineSubjectError>()
+      settlements.set(executionId, attempt)
+      return attempt
+    }
 
     const settle = (executionId: string, result: ExecutionResult): Effect.Effect<void> =>
       Effect.suspend(() => {
@@ -328,7 +329,7 @@ export const make = (): Effect.Effect<
         ? { executionId: result.executionId, status: "aborted" }
         : result
 
-    const awaitResult = (executionId: string): Effect.Effect<ExecutionResult, EngineUnavailableError> =>
+    const awaitResult = (executionId: string): Effect.Effect<ExecutionResult, EngineSubjectError> =>
       Effect.gen(function*() {
         const meta = yield* requireMeta(executionId)
         const deferred = settlements.get(executionId)
@@ -377,7 +378,7 @@ export const make = (): Effect.Effect<
           journalFor(executionId)
           // Armed before submission so the body can never settle a latch that
           // does not exist yet.
-          yield* arm(executionId)
+          const submission = arm(executionId)
           yield* engine.execute(flow, {
             executionId,
             payload: { value: options.payload },
@@ -392,6 +393,22 @@ export const make = (): Effect.Effect<
               cause instanceof FlowRuntime.FlowCycleDetected
                 ? cause
                 : unavailable(`Execution ${executionId} could not be submitted to the flow engine: ${String(cause)}`)
+            ),
+            // A rejected submission has no body to settle the attempt. Wake
+            // existing joiners with the same error and let a later run retry.
+            Effect.tapError((error) =>
+              Effect.suspend(() => {
+                if (settlements.get(executionId) === submission) {
+                  settlements.delete(executionId)
+                  executions.delete(executionId)
+                  journals.delete(executionId)
+                  interrupted.delete(executionId)
+                  for (const [key, id] of idempotencyIndex) {
+                    if (id === executionId) idempotencyIndex.delete(key)
+                  }
+                }
+                return Deferred.fail(submission, error)
+              })
             )
           )
         }
@@ -432,11 +449,14 @@ export const make = (): Effect.Effect<
     const resume = (executionId: string): Effect.Effect<ExecutionResult, EngineSubjectError> =>
       Effect.gen(function*() {
         const meta = yield* requireMeta(executionId)
-        // The engine only re-enters a *suspended* execution; resuming a
-        // settled one is a no-op that would never settle a fresh latch.
+        // Poll reports no result while an attempt is running. Join its
+        // existing latch so every waiter sees the same settlement.
+        const attempt = settlements.get(executionId)
+        if (attempt !== undefined && !Deferred.isDoneUnsafe(attempt)) return yield* awaitResult(executionId)
         const current = yield* result(executionId)
         if (current.status !== "suspended") return current
-        yield* arm(executionId)
+        if (attempt !== settlements.get(executionId)) return yield* awaitResult(executionId)
+        arm(executionId)
         yield* engine.resume(meta.flow, executionId)
         return yield* awaitResult(executionId)
       })

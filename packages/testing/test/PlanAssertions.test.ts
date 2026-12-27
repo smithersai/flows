@@ -75,6 +75,21 @@ const assertFailure = (assertion: Effect.Effect<void, { readonly code: string }>
   )
 
 describe("PlanAssertions", () => {
+  it.effect("distinguishes edges with identical display labels", () =>
+    Effect.gen(function*() {
+      const first = { from: "a -> b", to: "c" }
+      const second = { from: "a", to: "b -> c" }
+      const onlyFirst = expectPlan({ ...plan, edges: [first] })
+      yield* onlyFirst.edges([["a -> b", "c"]], { exact: true })
+      const error = yield* Effect.flip(onlyFirst.edges([["a", "b -> c"]]))
+      expect(error.code).toBe("missing_edge")
+      expect(error.message).toContain("\"a\" -> \"b -> c\"")
+      expect(error.message).toContain("\"a -> b\" -> \"c\"")
+      const both = expectPlan({ ...plan, edges: [first, second] })
+      yield* assertFailure(both.edges([first], { exact: true }), "unexpected_edge")
+      yield* both.edges([second, first], { exact: true })
+    }))
+
   it.effect("asserts node counts and node membership", () =>
     Effect.gen(function*() {
       yield* expectPlan(plan).nodeCount(4)

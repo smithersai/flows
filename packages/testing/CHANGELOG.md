@@ -16,6 +16,8 @@
 
 ### Fixed
 
+- Join the active execution on resume and let callers retry a rejected submission without leaving other callers waiting.
+- Compare plan edges by both endpoints even when a node name contains the arrow separator.
 - Keep generated execution IDs distinct from explicit ones and respect interrupts after suspension.
 - Match unordered recorded requests by model as well as request shape.
 
