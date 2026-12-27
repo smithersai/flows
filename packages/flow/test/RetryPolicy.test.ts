@@ -425,19 +425,18 @@ describe("nextDelay numeric boundaries", () => {
         maxMs: 1000,
         jitterRatio: 0.5
       })
-      const decision = yield* withCrypto(
-        RetryPolicy.decideEffect(policy, { attempt: 2, error: "e" }).pipe(Random.withSeed(42))
+      const options = { attempt: 2, error: "e" }
+      const [first, second] = yield* withCrypto(Effect.all([Random.next, Random.next]).pipe(Random.withSeed(42)))
+      const [decision, next] = yield* withCrypto(
+        Effect.all([RetryPolicy.decideEffect(policy, options), Random.next]).pipe(Random.withSeed(42))
       )
+      expect(decision).toEqual(RetryPolicy.decide(policy, { ...options, random: first }))
+      expect(next).toBe(second)
       expect(decision._tag).toBe("RetryAfter")
       // attempt 2 → 200ms base; a 0.5 jitter ratio keeps the delay in [100, 200]
       const delayMs = decision._tag === "RetryAfter" ? decision.delayMs : Number.NaN
       expect(delayMs).toBeGreaterThanOrEqual(100)
       expect(delayMs).toBeLessThanOrEqual(200)
-      // deterministic under a fixed seed
-      const again = yield* withCrypto(
-        RetryPolicy.decideEffect(policy, { attempt: 2, error: "e" }).pipe(Random.withSeed(42))
-      )
-      expect(again).toEqual(decision)
     }))
 
   it.effect("decideEffect still gives up on a nonRetryable error before sampling jitter", () =>
@@ -449,12 +448,13 @@ describe("nextDelay numeric boundaries", () => {
         jitterRatio: 0.5,
         nonRetryable: ["Fatal"]
       })
-      const decision = yield* withCrypto(
-        RetryPolicy.decideEffect(policy, { attempt: 1, error: { _tag: "Fatal" } }).pipe(
-          Random.withSeed(1)
-        )
-      )
-      expect(decision).toEqual(RetryPolicy.giveUp("nonRetryable"))
+      const first = yield* withCrypto(Random.next.pipe(Random.withSeed(1)))
+      for (const _tag of ["Fatal", ...RetryPolicy.defaultNonRetryable]) {
+        const decide = RetryPolicy.decideEffect(policy, { attempt: 1, error: { _tag } })
+        const [decision, next] = yield* withCrypto(Effect.all([decide, Random.next]).pipe(Random.withSeed(1)))
+        expect(decision).toEqual(RetryPolicy.giveUp("nonRetryable"))
+        expect(next).toBe(first)
+      }
     }))
 })
 

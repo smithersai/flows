@@ -348,9 +348,9 @@ export const isNonRetryable = (policy: RetryPolicy, error: unknown): boolean => 
 /**
  * The pure core of the engine's single retry decision point.
  *
- * Non-retryable classification is evaluated here and nowhere else. This is
- * the default a pluggable `resolveRetry` resolution falls back to when no
- * plugin claims the decision.
+ * Both decision forms classify the failure before computing a delay. This
+ * is the default a pluggable `resolveRetry` resolution falls back to when
+ * no plugin claims the decision.
  *
  * @category attempts
  * @since 0.1.0
@@ -368,20 +368,28 @@ export const decide = (
   if (isNonRetryable(policy, options.error)) {
     return giveUp("nonRetryable")
   }
-  return Option.match(
-    nextDelay(policy, options.attempt, { random: options.random, elapsedMs: options.elapsedMs }),
+  return decideRetryable(policy, options.attempt, options.elapsedMs, options.random)
+}
+
+const decideRetryable = (
+  policy: RetryPolicy,
+  attempt: number,
+  elapsedMs?: number,
+  random?: number
+): RetryDecision =>
+  Option.match(
+    nextDelay(policy, attempt, { random, elapsedMs }),
     {
       onNone: () =>
         // The expiration bound is the only give-up that depends on elapsed
         // time: when dropping it would have allowed another attempt, the
         // sequence expired rather than exhausted.
-        Option.isSome(nextDelay(policy, options.attempt, { random: options.random }))
+        Option.isSome(nextDelay(policy, attempt, { random }))
           ? giveUp("expired")
           : giveUp("exhausted"),
       onSome: retryAfter
     }
   )
-}
 
 /**
  * Effect form of {@link decide}, sampling the `Random` service for jitter.
@@ -402,6 +410,10 @@ export const decideEffect = (
     readonly elapsedMs?: number | undefined
   }
 ): Effect.Effect<RetryDecision> =>
-  policy.jitterRatio === undefined || policy.jitterRatio <= 0
-    ? Effect.sync(() => decide(policy, options))
-    : Effect.map(Random.next, (random) => decide(policy, { ...options, random }))
+  Effect.gen(function*() {
+    if (isNonRetryable(policy, options.error)) {
+      return giveUp("nonRetryable")
+    }
+    const random = policy.jitterRatio !== undefined && policy.jitterRatio > 0 ? yield* Random.next : undefined
+    return decideRetryable(policy, options.attempt, options.elapsedMs, random)
+  })
