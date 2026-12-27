@@ -88,6 +88,16 @@ describe("DurableDeferred", () => {
       expect(DurableDeferred.TokenParsed.encode(parsed)).toBe(token)
     }))
 
+  it("preserves delimiters and Unicode in every deferred address component", () => {
+    const address = new DurableDeferred.TokenParsed({
+      flowName: "flow/with:delimiters/雪",
+      executionId: "run:with/slashes/🧪",
+      deferredName: "deferred/with:delimiters/✓"
+    })
+    const token = DurableDeferred.TokenParsed.encode(address)
+    expect(DurableDeferred.TokenParsed.fromString(token)).toEqual(address)
+  })
+
   effect("malformed completion tokens fail on the typed channel", () =>
     Effect.gen(function*() {
       const failure = yield* DurableDeferred.succeed(Gate, {

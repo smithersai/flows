@@ -313,6 +313,42 @@ describe("composed migrations", () => {
       expect(exit._tag === "Success" ? exit.value : "failed").toEqual([])
     }))
 
+  it.effect("accepts the largest exact migration id after adding the offset", () =>
+    Effect.gen(function*() {
+      const boundary: Migrations.MigrationSet = {
+        namespace: "boundary",
+        idOffset: Number.MAX_SAFE_INTEGER - 1,
+        migrations: { "0001_initial": createTable("boundary_rows") }
+      }
+      const result = yield* Migrations.run([boundary]).pipe(Effect.provide(TestDatabase.layer))
+      expect(result).toEqual([[Number.MAX_SAFE_INTEGER, "boundary_initial"]])
+    }))
+
+  for (const [label, idOffset, key] of [
+    ["unsafe offset", Number.MAX_SAFE_INTEGER + 1, "0000_initial"],
+    ["unsafe local id", 0, "9007199254740993_initial"],
+    ["unsafe sum", Number.MAX_SAFE_INTEGER, "0001_initial"]
+  ] as const) {
+    it.effect(`rejects an ${label} before applying any migration`, () =>
+      Effect.gen(function*() {
+        let applied = false
+        const invalid: Migrations.MigrationSet = {
+          namespace: "unsafe",
+          idOffset,
+          migrations: {
+            [key]: Effect.sync(() => {
+              applied = true
+            })
+          }
+        }
+        const exit = yield* provided(Migrations.run([invalid]))
+        const failure = Exit.isFailure(exit) ? Result.getOrUndefined(Cause.findError(exit.cause)) : undefined
+        expect(failure).toBeInstanceOf(Migrator.MigrationError)
+        expect(failure).toMatchObject({ kind: "BadState" })
+        expect(applied).toBe(false)
+      }))
+  }
+
   it.effect("rejects a negative idOffset as bad migration state", () =>
     Effect.gen(function*() {
       const invalid: Migrations.MigrationSet = {

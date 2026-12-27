@@ -218,10 +218,10 @@ const loaderWith = (
       // fractional one forwards a fractional id to the database, so both are
       // bad migration state the loader rejects rather than shapes SQL later
       // chokes on.
-      if (!Number.isInteger(set.idOffset) || set.idOffset < 0) {
+      if (!Number.isSafeInteger(set.idOffset) || set.idOffset < 0) {
         return Effect.fail(fail(
           `Invalid migration id offset ${set.idOffset} for namespace ${set.namespace}: ` +
-            `an id offset must be a non-negative integer`
+            `an id offset must be a non-negative safe integer`
         ))
       }
       if (offsets.has(set.idOffset)) {
@@ -235,6 +235,13 @@ const loaderWith = (
           return Effect.fail(fail(`Malformed migration key "${key}" in namespace ${set.namespace}`))
         }
         const id = set.idOffset + Number(match[1])
+        // Both operands are non-negative, so this also rejects a local id
+        // that lost precision during decimal conversion.
+        if (!Number.isSafeInteger(id)) {
+          return Effect.fail(fail(
+            `Migration "${key}" in namespace ${set.namespace} with offset ${set.idOffset} exceeds the safe integer range`
+          ))
+        }
         const owner = ids.get(id)
         if (owner !== undefined) {
           return Effect.fail(fail(`Migration id ${id} claimed by both ${owner} and ${set.namespace}`))

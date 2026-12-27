@@ -55,7 +55,11 @@ describe("Resource.configToAttributes", () => {
         serviceVersion: "1.2.3",
         attributes: { "deployment.environment": "test" }
       })
-    ).toMatchObject({ "service.name": "flows-test", "service.version": "1.2.3" })
+    ).toMatchObject({
+      "service.name": "flows-test",
+      "service.version": "1.2.3",
+      "deployment.environment": "test"
+    })
   })
 
   it("rejects an empty service name rather than emitting anonymous telemetry", () => {

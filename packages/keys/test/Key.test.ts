@@ -133,13 +133,15 @@ describe("Key", () => {
     expect(key.length).toBe(69)
   })
 
-  it("decodes a key2_ key, which the version marker promises stays readable", () => {
+  it("decodes stored keys with single and multi-digit versions", () => {
     // The module docblock: "A future derivation gets `key2_`, and both remain
     // decodable, so a stored key never becomes ambiguous about which scheme
     // produced it." The storage pattern therefore accepts any version marker,
     // while fresh derivation stays pinned to `key1_`.
-    const key2 = `key2_${"a".repeat(64)}`
-    expect(Schema.decodeUnknownSync(Schema.toType(Keys.Key))(key2)).toBe(key2)
+    for (const version of [2, 10, 101]) {
+      const stored = `key${version}_${"a".repeat(64)}`
+      expect(Schema.decodeUnknownSync(Schema.toType(Keys.Key))(stored)).toBe(stored)
+    }
   })
 
   it("still refuses a key with no version at all", () => {

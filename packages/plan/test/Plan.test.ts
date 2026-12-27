@@ -472,6 +472,15 @@ describe("PlanDiff.diff", () => {
       expect(PlanDiff.diff(plan, plan)).toEqual({ added: [], removed: [], rekeyed: [], unchanged: ["only"] })
     }))
 
+  it.effect("changes the approval digest without re-keying a step when only priority changes", () =>
+    Effect.gen(function*() {
+      const before = yield* withCrypto(compile([draft("step", { priority: 1 })]))
+      const after = yield* withCrypto(compile([draft("step", { priority: 2 })]))
+      expect(after.digest).not.toBe(before.digest)
+      expect(keyOf(after, "step")).toBe(keyOf(before, "step"))
+      expect(PlanDiff.diff(before, after)).toEqual({ added: [], removed: [], rekeyed: [], unchanged: ["step"] })
+    }))
+
   it.effect("reports a material version bump as its own attribution", () =>
     Effect.gen(function*() {
       const before = yield* withCrypto(compile([draft("node")]))

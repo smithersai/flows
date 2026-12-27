@@ -10,11 +10,14 @@ describe("BrowserFileSystem", () => {
       const source = Uint8Array.from({ length: 200_000 }, (_, index) => index % 251)
       let closed = false
       let largestRead = 0
+      const positions: Array<number> = []
       const backend: BrowserFileSystem.ZenFsPromisesLike = {
         open: async () => ({
           read: async (buffer, offset, length, position) => {
             largestRead = Math.max(largestRead, buffer.length)
-            const bytesRead = Math.min(length, source.length - position)
+            positions.push(position)
+            // Return a short first chunk even though more bytes are available.
+            const bytesRead = Math.min(length, positions.length === 1 ? 2 : source.length - position)
             if (bytesRead > 0) {
               buffer.set(source.subarray(position, position + bytesRead), offset)
             }
@@ -52,6 +55,7 @@ describe("BrowserFileSystem", () => {
       const bytes = Uint8Array.from(Array.from(chunks).flatMap((chunk) => [...chunk]))
 
       expect(bytes).toEqual(source.subarray(17, 100_017))
+      expect(positions.slice(0, 2)).toEqual([17, 19])
       expect(largestRead).toBeLessThanOrEqual(4_096)
       expect(closed).toBe(true)
     }))
