@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- Refuse occupied host probe paths, request exclusive creation and remove the scratch file only after creation succeeds.
 - Join the active execution on resume and let callers retry a rejected submission without leaving other callers waiting.
 - Compare plan edges by both endpoints even when a node name contains the arrow separator.
 - Keep generated execution IDs distinct from explicit ones and respect interrupts after suspension.

@@ -54,7 +54,7 @@ export type HttpTransportExpectation =
  * @category models
  */
 export interface HostProfile {
-  /** Scratch file used by the round-trip probe; removed even when the assertion fails. */
+  /** Unused scratch path for the round trip. Cleanup runs only after successful creation. */
   readonly fileSystemScratchPath?: string | undefined
   readonly fileSystem: CapabilityExpectation
   readonly path: CapabilityExpectation
@@ -170,14 +170,17 @@ export const hostSuite = (bundle: HostBundle, profile: HostProfile): ReadonlyArr
         const fs = yield* FileSystem.FileSystem
         const encoder = new TextEncoder()
         const decoder = new TextDecoder()
-        yield* Effect.gen(function*() {
-          yield* fs.writeFile(scratchPath, encoder.encode("host-suite"))
-          const value = decoder.decode(yield* fs.readFile(scratchPath))
-          yield* assertEqual(value, "host-suite", "FileSystem", "readFile")
-        }).pipe(
-          Effect.ensuring(
-            fs.remove(scratchPath, { force: true }).pipe(Effect.catch(() => Effect.void))
-          )
+        // Some in-memory hosts ignore exclusive flags. Check first for
+        // those hosts and request exclusive creation for concurrent writers.
+        if (yield* fs.exists(scratchPath)) return yield* failure("FileSystem", "writeFile")
+        yield* Effect.acquireUseRelease(
+          fs.writeFile(scratchPath, encoder.encode("host-suite"), { flag: "wx" }),
+          () =>
+            Effect.gen(function*() {
+              const value = decoder.decode(yield* fs.readFile(scratchPath))
+              yield* assertEqual(value, "host-suite", "FileSystem", "readFile")
+            }),
+          () => fs.remove(scratchPath, { force: true }).pipe(Effect.catch(() => Effect.void))
         )
       }),
       bundle
