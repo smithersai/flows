@@ -167,14 +167,14 @@ describe("CapabilitySet", () => {
       ))
   })
 
-  it("intersection never admits a capability rejected by either operand", () => {
+  it("intersection admits exactly the capabilities allowed by both operands", () => {
     check(
       [setArbitrary, setArbitrary, capabilityArbitrary],
       (left, right, capability) =>
-        !CapabilitySets.allows(
+        CapabilitySets.allows(
           CapabilitySets.intersect(left, right),
           capability
-        ) ||
+        ) ===
         (
           CapabilitySets.allows(left, capability) &&
           CapabilitySets.allows(right, capability)

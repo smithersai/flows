@@ -44,6 +44,19 @@ describe("Effects", () => {
     })
   })
 
+  it("keeps /** coverage within the directory segment boundary", () => {
+    expect(Effects.covers("src/**", "src/file.ts")).toBe(true)
+    expect(Effects.covers("src/**", "src-old/file.ts")).toBe(false)
+
+    const envelope = declaration({ writes: ["src/**"] })
+    const step = declaration({ writes: ["src-old/file.ts"] })
+    expect(Effects.narrow(envelope, step)).toEqual({
+      ok: false,
+      code: "effect_outside_envelope",
+      paths: ["src-old/file.ts"]
+    })
+  })
+
   it("reports a hermetic-to-expected mode widening", () => {
     const envelope = declaration({ reads: ["src/**"], writes: [], mode: "hermetic" })
     const step = declaration({ reads: ["src/index.ts"], writes: [], mode: "expected" })

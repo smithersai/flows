@@ -25,7 +25,8 @@ interface Output {
 
 const classify = (method: string, output: Output): JjError => {
   const text = `${output.stderr}\n${output.stdout}`.toLowerCase()
-  const code: JjError["code"] = text.includes("conflict")
+  // Match diagnostic words without treating paths like conflict.txt as conflicts.
+  const code: JjError["code"] = /(?:^|\s)conflict(?:s|ed|ing)?(?=:|[.,!?]?(?:\s|$))/.test(text)
     ? "conflict"
     : text.includes("no such revision") || text.includes("revision not found") || text.includes("doesn't exist")
         // A malformed revision ("Failed to parse revset: Syntax error") is an

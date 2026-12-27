@@ -24,6 +24,7 @@ import * as NodeJj from "../src/node/NodeJj.ts"
 const script = `#!/bin/sh
 case "$FLOWS_FAKE_JJ" in
   conflict) echo "Error: would leave conflicts in note.txt" 1>&2; exit 1 ;;
+  conflict-filename) echo "Error: cannot open conflict.txt: permission denied" 1>&2; exit 1 ;;
   revision-not-found) echo "Error: Revision not found" 1>&2; exit 1 ;;
   doesnt-exist) echo "Error: Path doesn't exist" 1>&2; exit 1 ;;
   revset-parse) echo "Error: Failed to parse revset: Syntax error" 1>&2; exit 1 ;;
@@ -100,6 +101,13 @@ describe.skipIf(process.platform === "win32")("NodeJj failure classification", (
 
       expect(error.code).toBe("conflict")
       expect(error.message).toBe("jj status: Error: would leave conflicts in note.txt")
+    }))
+
+  it.live("does not mistake a file name for a repository conflict", () =>
+    Effect.gen(function*() {
+      const error = yield* status("conflict-filename")
+      expect(error.code).toBe("unknown")
+      expect(error.message).toContain("cannot open conflict.txt")
     }))
 
   it.live("classifies `revision not found` as `invalid_ref`", () =>
