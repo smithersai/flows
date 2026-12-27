@@ -32,9 +32,11 @@ The root exports these namespaces, also available from matching
 | `RemoteCacheStore`   | `make` and `layer` for HTTP-backed entries.                                                                                                                                               |
 
 A combined lookup checks the local store first. On a miss, an exact remote
-match for `recordedBy` is returned without replacing the local head. A
-fallback hit can populate the head. If a concurrent writer wins, the retry
-keeps the original selector.
+match for `recordedBy` is saved in the local SQL ledger without replacing the
+head. A custom tier can implement `Service.record` to provide the same
+first-writer-wins history. Without it, exact hits are returned directly.
+A fallback hit can populate the head. The store rechecks the selector after
+write-back in case a sibling recorded the requested event during the lookup.
 
 The root is written against the driver-neutral `@smthrs/database` contract and
 bundles for the browser. The test double binds a Node SQLite database, so it

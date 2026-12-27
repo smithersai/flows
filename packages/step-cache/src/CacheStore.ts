@@ -159,6 +159,11 @@ export interface Service {
   ) => Effect.Effect<Option.Option<CacheEntry>, CacheStoreError>
   readonly put: (entry: CacheEntry) => Effect.Effect<PutResult, CacheStoreError>
   /**
+   * Stores the first entry for this provenance in the replay ledger without
+   * setting the mutable head. Tiers without a separate ledger omit this.
+   */
+  readonly record?: (entry: CacheEntry) => Effect.Effect<void, CacheStoreError>
+  /**
    * Removes the row for `keyDigest`, returning whether a row was deleted.
    * With `ifRecordedBy` the delete is a single fenced compare-and-swap, so a
    * fresher row landed by a foreign process is never deleted with the poison
@@ -236,8 +241,8 @@ export const validateKey = (keyDigest: string): Effect.Effect<void, CacheStoreEr
     ? Effect.void
     : Effect.fail(error("invalid_cache", "keyDigest must not be empty"))
 
-/** The shape a caller-supplied eviction fence must decode into. */
-const EvictFence = Schema.Struct({
+/** The shape a caller-supplied provenance fence must decode into. */
+const ProvenanceFence = Schema.Struct({
   runId: Schema.NonEmptyString,
   eventSeq: NonNegativeSafeInt
 })
@@ -245,20 +250,20 @@ const EvictFence = Schema.Struct({
 /**
  * Refuses a malformed replay or eviction fence before any statement or request is
  * issued. A fence naming an empty run or a sequence number no journal can
- * record is a compare-and-swap no row could ever satisfy; running it anyway
- * would misreport the caller's mistake as an ordinary "nothing matched".
+ * record could otherwise serve an unrelated head or silently skip an
+ * eviction.
  *
  * @since 0.1.0
  * @private
  */
 export const validateFence = (
-  fence: EvictOptions["ifRecordedBy"]
+  fence: GetOptions["recordedBy"]
 ): Effect.Effect<void, CacheStoreError> =>
   fence === undefined
     ? Effect.void
-    : Schema.decodeUnknownEffect(EvictFence)(fence).pipe(
+    : Schema.decodeUnknownEffect(ProvenanceFence)(fence).pipe(
       Effect.asVoid,
-      Effect.mapError((cause) => error("invalid_cache", "cache fence violates the persistence contract", cause))
+      Effect.mapError((cause) => error("invalid_cache", "provenance fence violates the persistence contract", cause))
     )
 
 const validateEntry = (entry: CacheEntry): Effect.Effect<void, CacheStoreError> =>
@@ -351,12 +356,34 @@ export const make: Effect.Effect<Service, never, DurableWriter | SqlClient.SqlCl
     })
   )
 
-  const put: Service["put"] = Effect.fn("CacheStore.put")((entry) =>
+  const prepare = (entry: CacheEntry) =>
     Effect.gen(function*() {
       yield* Effect.annotateCurrentSpan({ keyDigest: entry.keyDigest })
       yield* validateEntry(entry)
       const result = yield* encodeCanonical(entry.result, "result")
       const meta = yield* encodeCanonical(entry.meta, "meta")
+      return { result, meta }
+    })
+
+  const insertRecorded = (entry: CacheEntry, result: string, meta: string) =>
+    sql`
+      INSERT INTO flows_step_cache_recorded (
+        key_digest, result_json, meta_json, created_at_ms, recorded_run_id, recorded_event_seq
+      ) VALUES (
+        ${entry.keyDigest}, ${result}, ${meta}, ${entry.createdAtMs}, ${entry.recordedRunId}, ${entry.recordedEventSeq}
+      ) ON CONFLICT (key_digest, recorded_run_id, recorded_event_seq) DO NOTHING
+    `.pipe(Effect.mapError(mapPersistenceError))
+
+  const record: NonNullable<Service["record"]> = Effect.fn("CacheStore.record")((entry) =>
+    Effect.gen(function*() {
+      const { result, meta } = yield* prepare(entry)
+      yield* writer.write(insertRecorded(entry, result, meta)).pipe(Effect.mapError(mapPersistenceError))
+    })
+  )
+
+  const put: Service["put"] = Effect.fn("CacheStore.put")((entry) =>
+    Effect.gen(function*() {
+      const { result, meta } = yield* prepare(entry)
       return yield* writer.write(
         Effect.gen(function*() {
           // The recorded ledger lands first and unconditionally: whatever the
@@ -364,13 +391,7 @@ export const make: Effect.Effect<Service, never, DurableWriter | SqlClient.SqlCl
           // durably recorded these bytes, and a later replay naming exactly
           // this provenance must read them back. First writer wins per
           // provenance key; nothing ever deletes a ledger row.
-          yield* sql`
-            INSERT INTO flows_step_cache_recorded (
-              key_digest, result_json, meta_json, created_at_ms, recorded_run_id, recorded_event_seq
-            ) VALUES (
-              ${entry.keyDigest}, ${result}, ${meta}, ${entry.createdAtMs}, ${entry.recordedRunId}, ${entry.recordedEventSeq}
-            ) ON CONFLICT (key_digest, recorded_run_id, recorded_event_seq) DO NOTHING
-          `.pipe(Effect.mapError(mapPersistenceError))
+          yield* insertRecorded(entry, result, meta)
           const inserted = yield* sql`
             INSERT INTO flows_step_cache (
               key_digest, result_json, meta_json, created_at_ms, recorded_run_id, recorded_event_seq
@@ -427,7 +448,7 @@ export const make: Effect.Effect<Service, never, DurableWriter | SqlClient.SqlCl
     })
   )
 
-  return { get, put, evict }
+  return { get, put, record, evict }
 })
 
 /**

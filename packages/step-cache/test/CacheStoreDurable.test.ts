@@ -86,6 +86,27 @@ const rowsOf = (filename: string) =>
   )
 
 describe("CacheStore across real connections", () => {
+  it.effect("persists a replayed recording across reopen without installing a head", () =>
+    withTempFile((filename) =>
+      Effect.gen(function*() {
+        const recordedBy = { runId: entry.recordedRunId, eventSeq: entry.recordedEventSeq }
+        yield* Effect.scoped(Effect.gen(function*() {
+          const local = yield* connection(filename)
+          const remote = CacheStoreLive.makeNoop({ get: () => Effect.succeed(Option.some(entry)) })
+          const combined = CombinedCacheStore.make({ local, remote })
+          expect(yield* combined.get(entry.keyDigest, { recordedBy })).toEqual(Option.some(entry))
+        }))
+        yield* Effect.scoped(Effect.gen(function*() {
+          const local = yield* connection(filename)
+          expect(yield* local.get(entry.keyDigest)).toEqual(Option.none())
+          const next = { ...entry, recordedEventSeq: entry.recordedEventSeq + 1, result: "next" }
+          yield* local.put(next)
+          expect(yield* local.get(entry.keyDigest)).toEqual(Option.some(next))
+          expect(yield* local.get(entry.keyDigest, { recordedBy })).toEqual(Option.some(entry))
+        }))
+      })
+    ))
+
   it.effect(
     "admits exactly one durable winner when two connections put different results at once",
     () =>

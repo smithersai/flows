@@ -11,6 +11,8 @@ import * as Option from "effect/Option"
 import * as CacheStore from "../src/CacheStore.ts"
 import * as CombinedCacheStore from "../src/CombinedCacheStore.ts"
 
+import * as TestCacheStore from "../src/test/TestCacheStore.ts"
+
 const entry: CacheStore.CacheEntry = {
   keyDigest: "key-digest",
   result: { ok: true },
@@ -103,6 +105,121 @@ const durableTier = (
   }
   return { rows, calls, outcomes, store }
 }
+
+describe("replay lookups", () => {
+  const recordedBy = { runId: entry.recordedRunId, eventSeq: entry.recordedEventSeq }
+  const next = { ...entry, recordedEventSeq: entry.recordedEventSeq + 1, result: "next" }
+  const sibling = { ...entry, recordedRunId: "sibling", result: "sibling" }
+
+  it.effect("keeps a superseded recording in the local ledger without making it the head", () =>
+    Effect.gen(function*() {
+      const local = yield* CacheStore.CacheStore
+      const remote = CacheStore.makeNoop({
+        get: (_, options) =>
+          Effect.succeed(Option.some(
+            options?.recordedBy?.runId === recordedBy.runId && options.recordedBy.eventSeq === recordedBy.eventSeq
+              ? entry
+              : next
+          ))
+      })
+      const combined = CombinedCacheStore.make({ local, remote })
+      expect(yield* combined.get(entry.keyDigest, { recordedBy })).toEqual(Option.some(entry))
+      expect(yield* local.get(entry.keyDigest)).toEqual(Option.none())
+      expect(yield* combined.get(entry.keyDigest)).toEqual(Option.some(next))
+      expect(yield* local.get(entry.keyDigest)).toEqual(Option.some(next))
+      expect(yield* combined.get(entry.keyDigest, { recordedBy })).toEqual(Option.some(entry))
+    }).pipe(Effect.provide(TestCacheStore.layer)))
+
+  it.effect("returns an exact remote hit without writing to a tier with no ledger", () =>
+    Effect.gen(function*() {
+      const local = tier()
+      const remote = tier()
+      yield* remote.store.put(entry)
+      const combined = CombinedCacheStore.make({ local: local.store, remote: remote.store })
+      expect(yield* combined.get(entry.keyDigest, { recordedBy })).toEqual(Option.some(entry))
+      expect(local.calls).toEqual(["get"])
+    }))
+
+  it.effect("respects a custom ledger's first writer and passes the selector to both reads", () =>
+    Effect.gen(function*() {
+      const reads: Array<CacheStore.GetOptions | undefined> = []
+      const records: Array<CacheStore.CacheEntry> = []
+      let saved: CacheStore.CacheEntry | undefined
+      const local: CacheStore.Service = CacheStore.makeNoop({
+        get: (_, options) =>
+          Effect.sync(() => {
+            reads.push(options)
+            return Option.fromUndefinedOr(saved)
+          }),
+        record: (value) =>
+          Effect.sync(() => {
+            records.push(value)
+            saved ??= value
+          })
+      })
+      const remote = CacheStore.makeNoop({
+        get: () =>
+          Effect.sync(() => {
+            saved = entry
+            return Option.some({ ...entry, result: "later" })
+          })
+      })
+      const combined = CombinedCacheStore.make({ local, remote })
+      const options = { recordedBy }
+      expect(yield* combined.get(entry.keyDigest, options)).toEqual(Option.some(entry))
+      expect(reads).toEqual([options, options])
+      expect(records).toEqual([{ ...entry, result: "later" }])
+    }))
+
+  it.effect("serves a different local head before consulting remote history", () =>
+    Effect.gen(function*() {
+      const local = yield* CacheStore.CacheStore
+      yield* local.put(next)
+      const combined = CombinedCacheStore.make({ local, remote: CacheStore.makeNoop() })
+      expect(yield* combined.get(entry.keyDigest, { recordedBy })).toEqual(Option.some(next))
+    }).pipe(Effect.provide(TestCacheStore.layer)))
+
+  it.effect("replays an exact remote hit even when a sibling wins the local head", () =>
+    Effect.gen(function*() {
+      const local = yield* CacheStore.CacheStore
+      const remote = CacheStore.makeNoop({
+        get: () => Effect.as(local.put(sibling), Option.some(entry))
+      })
+      const combined = CombinedCacheStore.make({ local, remote })
+      expect(yield* combined.get(entry.keyDigest, { recordedBy })).toEqual(Option.some(entry))
+      expect(yield* local.get(entry.keyDigest)).toEqual(Option.some(sibling))
+      expect(yield* local.get(entry.keyDigest, { recordedBy })).toEqual(Option.some(entry))
+    }).pipe(Effect.provide(TestCacheStore.layer)))
+
+  it.effect("keeps the first local recording if the same event lands during an exact lookup", () =>
+    Effect.gen(function*() {
+      const local = yield* CacheStore.CacheStore
+      const remote = CacheStore.makeNoop({
+        get: () => Effect.as(local.put(entry), Option.some({ ...entry, result: "later" }))
+      })
+      const combined = CombinedCacheStore.make({ local, remote })
+      expect(yield* combined.get(entry.keyDigest, { recordedBy })).toEqual(Option.some(entry))
+    }).pipe(Effect.provide(TestCacheStore.layer)))
+
+  for (const replaceHead of [false, true]) {
+    it.effect(`retains the selector when fallback write-back ${replaceHead ? "loses" : "wins"}`, () =>
+      Effect.gen(function*() {
+        const local = yield* CacheStore.CacheStore
+        const remote = CacheStore.makeNoop({
+          get: () =>
+            Effect.gen(function*() {
+              yield* local.put(entry)
+              yield* local.evict(entry.keyDigest)
+              if (replaceHead) yield* local.put(sibling)
+              return Option.some(next)
+            })
+        })
+        const combined = CombinedCacheStore.make({ local, remote })
+        expect(yield* combined.get(entry.keyDigest, { recordedBy })).toEqual(Option.some(entry))
+        expect(yield* local.get(entry.keyDigest)).toEqual(Option.some(replaceHead ? sibling : next))
+      }).pipe(Effect.provide(TestCacheStore.layer)))
+  }
+})
 
 describe("lookups", () => {
   it.effect("keeps an exact replay result out of the mutable local head", () =>
