@@ -1,6 +1,6 @@
 /**
  * Two artifact tiers composed into one: local first, remote second, with
- * write-back into the local tier.
+ * best-effort write-back into the local tier.
  *
  * This is the shape of Bazel's `CombinedCache`
  * (`reference/bazel/.../remote/CombinedCache.java`): a read consults the disk
@@ -138,18 +138,15 @@ export const make = (options: Options): ArtifactStore.Service => {
   const get: ArtifactStore.Service["get"] = Effect.fn("CombinedArtifacts.get")((digest: string) =>
     Effect.annotateCurrentSpan({ digest }).pipe(Effect.andThen(
       local.get(digest).pipe(
-        // A local miss AND local corruption both fall through to the remote
-        // tier. Corruption is the interesting one: the write-back below hands
-        // the correct bytes to `local.put`, whose own digest verification finds
-        // the mismatched blob and atomically rewrites it, so a read-through
-        // heals a corrupt local address instead of failing on it forever.
+        // On a local miss or corruption, a verified remote read can heal the
+        // local copy. Failure to cache the result still leaves a usable read.
         Effect.catchTags({
           "@smthrs/artifacts/ArtifactMissing": () => Effect.void,
           "@smthrs/artifacts/ArtifactCorruption": () => Effect.void
         }),
         Effect.flatMap((cached) =>
           cached === undefined
-            ? Effect.tap(remote.get(digest), (bytes) => local.put(bytes))
+            ? Effect.tap(remote.get(digest), (bytes) => Effect.ignore(local.put(bytes)))
             : Effect.succeed(cached)
         )
       )

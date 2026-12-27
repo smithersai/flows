@@ -149,18 +149,23 @@ export const makeFileSystem = (
       )
     )
     const blobs: Array<BlobStat> = []
+    const seen = new Set<string>()
     for (const entry of entries) {
       if (entry.includes(".tmp-")) continue
-      const separator = entry.indexOf("/")
+      const separator = entry.search(/[\\/]/)
       if (separator === -1) continue
       const fan = entry.slice(0, separator)
       const digest = entry.slice(separator + 1)
       if (!/^[0-9a-f]{64}$/.test(digest) || fan !== digest.slice(0, 2)) continue
+      // A Windows listing uses backslashes. Always stat the canonical blob
+      // and count it only once, even if both path spellings appear.
+      if (seen.has(digest)) continue
+      seen.add(digest)
       // The stat is per-candidate and tolerant: a blob another process
       // removed between the listing and here simply is not in the
       // inventory, and one whose mtime the host cannot report offers no
       // age evidence, so the sweep must never judge it.
-      const info = yield* fs.stat(`${directory}/${entry}`).pipe(Effect.option)
+      const info = yield* fs.stat(blobPath(digest)).pipe(Effect.option)
       if (Option.isNone(info) || info.value.type !== "File") continue
       const mtime = Option.getOrUndefined(info.value.mtime)
       if (mtime === undefined) continue

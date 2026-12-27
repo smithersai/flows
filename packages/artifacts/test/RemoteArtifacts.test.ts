@@ -283,6 +283,60 @@ describe("downloads", () => {
     }))
 })
 
+describe("upload and probe deadlines", () => {
+  it.effect("refuses an invalid request timeout", () =>
+    Effect.gen(function*() {
+      const tier = remote(() => new Response(null), { requestTimeout: "0 millis" })
+      expect(yield* Effect.flip(tier.store)).toMatchObject({ code: "transport_failed" })
+      expect(tier.calls).toEqual([])
+    }))
+
+  it.effect("uses a separate one-minute probe deadline when only downloadTimeout is set", () =>
+    Effect.gen(function*() {
+      const client = HttpClient.make(() => Effect.never)
+      const store = yield* RemoteArtifacts.make({
+        endpoint: "https://cache.example.com",
+        downloadTimeout: "50 millis"
+      }).pipe(Effect.provideService(HttpClient.HttpClient, client))
+      const probe = yield* store.has(digest).pipe(Effect.exit, Effect.forkChild({ startImmediately: true }))
+      yield* TestClock.adjust("59 seconds")
+      expect(probe.pollUnsafe()).toBeUndefined()
+      yield* TestClock.adjust("1 second")
+      expect(probe.pollUnsafe()).toBeDefined()
+      expect(errorOf(yield* Fiber.join(probe))).toMatchObject({ code: "transport_failed" })
+    }))
+
+  it.effect.each(["put", "has", "findMissing", "findMissing body"])(
+    "interrupts a stalled %s",
+    (operation) =>
+      Effect.gen(function*() {
+        const client = HttpClient.make((request) =>
+          operation === "findMissing body"
+            // Header and body work must share one deadline.
+            ? Effect.sleep("25 millis").pipe(
+              Effect.as(HttpClientResponse.fromWeb(request, new Response(new ReadableStream())))
+            )
+            : Effect.never
+        )
+        const store = yield* RemoteArtifacts.make({
+          endpoint: "https://cache.example.com",
+          requestTimeout: "50 millis"
+        }).pipe(Effect.provideService(HttpClient.HttpClient, client))
+        const request: Effect.Effect<unknown, unknown, Crypto.Crypto> = operation === "put"
+          ? store.put(bytes(artifact))
+          : operation === "has"
+          ? store.has(digest)
+          : store.findMissing([digest])
+        const pending = yield* withCrypto(request).pipe(Effect.exit, Effect.forkChild({ startImmediately: true }))
+        yield* TestClock.adjust("49 millis")
+        expect(pending.pollUnsafe()).toBeUndefined()
+        yield* TestClock.adjust("1 millis")
+        expect(pending.pollUnsafe()).toBeDefined()
+        expect(errorOf(yield* Fiber.join(pending))).toMatchObject({ code: "transport_failed" })
+      })
+  )
+})
+
 describe("existence probes", () => {
   it.effect("HEADs /cas/{digest}", () =>
     Effect.gen(function*() {
@@ -319,6 +373,13 @@ describe("the batched probe", () => {
       expect(JSON.parse(tier.calls[0]!.body)).toEqual({ digests: [digest, other] })
     }))
 
+  it.effect("keeps only the first occurrence of each requested digest in the reply", () =>
+    Effect.gen(function*() {
+      const tier = remote(() => Response.json({ missing: [other, other, "extra", digest, other] }))
+      const store = yield* tier.store
+      expect(yield* store.findMissing([digest, other])).toEqual([other, digest])
+    }))
+
   it.effect("never asks about nothing", () =>
     Effect.gen(function*() {
       const tier = remote(() => new Response(null, { status: 500 }))
@@ -342,9 +403,10 @@ describe("the batched probe", () => {
       for (let length = 0; length <= 4; length++) {
         for (let i = 0; i < alphabet.length ** length; i++) {
           const missing = Array.from({ length }, (_, j) =>
-            alphabet[Math.floor(i / alphabet.length ** j) % alphabet.length]!
+            alphabet[Math.floor(i / alphabet.length ** j) % alphabet.length]!)
+          const tier = remote(() =>
+            Response.json({ missing })
           )
-          const tier = remote(() => Response.json({ missing }))
           const expected = [...new Set(missing.filter((d) => d === digest || d === other))]
           expect(yield* withCrypto(Effect.flatMap(tier.store, (store) => store.findMissing([digest, other, digest]))))
             .toEqual(expected)

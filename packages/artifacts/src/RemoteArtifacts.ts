@@ -70,6 +70,11 @@ export interface Options {
    */
   readonly downloadTimeout?: Duration.Input | undefined
   /**
+   * Deadline for each upload and existence probe, including reading a
+   * `findMissing` reply. Defaults to 60 seconds, independently of `downloadTimeout`.
+   */
+  readonly requestTimeout?: Duration.Input | undefined
+  /**
    * The largest download this client will buffer, in bytes. The body is read
    * incrementally and abandoned the moment it exceeds the bound — and refused
    * outright when `Content-Length` already declares the excess — so a
@@ -81,10 +86,10 @@ export interface Options {
 }
 
 /**
- * The default download deadline. 60 seconds is Bazel's `--remote_timeout`
+ * The default remote request deadline. 60 seconds is Bazel's `--remote_timeout`
  * default, governing the same dumb-HTTP cache protocol.
  */
-const defaultDownloadTimeout = Duration.seconds(60)
+const defaultTimeout = Duration.seconds(60)
 
 /**
  * The default bound on a downloaded blob: 256 MiB. Artifacts are spilled step
@@ -111,6 +116,30 @@ const invalidOption = (name: string, value: unknown): ArtifactStore.ArtifactStor
   new ArtifactStore.ArtifactStoreError({
     code: "transport_failed",
     message: `invalid remote artifact option ${name}: ${String(value)}`
+  })
+
+const parseDeadline = (name: string, value: Duration.Input | undefined) => {
+  const parsed = Duration.fromInput(value ?? defaultTimeout)
+  if (
+    Option.isNone(parsed) ||
+    !Number.isFinite(Duration.toMillis(parsed.value)) ||
+    Duration.toMillis(parsed.value) <= 0
+  ) {
+    return Effect.fail(invalidOption(name, value))
+  }
+  return Effect.succeed(parsed.value)
+}
+
+const withDeadline = (operation: string, duration: Duration.Duration) =>
+  Effect.timeoutOrElse({
+    duration,
+    orElse: () =>
+      Effect.fail(
+        new ArtifactStore.ArtifactStoreError({
+          code: "transport_failed",
+          message: `the remote artifact tier did not finish ${operation} within ${Duration.format(duration)}`
+        })
+      )
   })
 
 /** The batched-probe response body. */
@@ -165,15 +194,8 @@ export const make = (
       client.execute(authorize(request)).pipe(Effect.mapError((cause) => transportFailure(operation, cause)))
     const measure = (bytes: Uint8Array): Effect.Effect<ArtifactStore.Digest, never, Crypto.Crypto> =>
       Schema.decodeUnknownEffect(Sha256)(bytes).pipe(Effect.orDie)
-    const parsedDownloadDeadline = Duration.fromInput(options.downloadTimeout ?? defaultDownloadTimeout)
-    if (
-      Option.isNone(parsedDownloadDeadline) ||
-      !Number.isFinite(Duration.toMillis(parsedDownloadDeadline.value)) ||
-      Duration.toMillis(parsedDownloadDeadline.value) <= 0
-    ) {
-      return yield* Effect.fail(invalidOption("downloadTimeout", options.downloadTimeout))
-    }
-    const downloadDeadline = parsedDownloadDeadline.value
+    const downloadDeadline = yield* parseDeadline("downloadTimeout", options.downloadTimeout)
+    const requestDeadline = yield* parseDeadline("requestTimeout", options.requestTimeout)
     const maxDownloadBytes = options.maxDownloadBytes ?? defaultMaxDownloadBytes
     if (!Number.isSafeInteger(maxDownloadBytes) || maxDownloadBytes <= 0) {
       return yield* Effect.fail(invalidOption("maxDownloadBytes", maxDownloadBytes))
@@ -183,11 +205,6 @@ export const make = (
         code: "transport_failed",
         message:
           `the remote artifact tier answered a download with ${received} bytes, past the ${maxDownloadBytes}-byte bound`
-      })
-    const downloadTimedOut = (): ArtifactStore.ArtifactStoreError =>
-      new ArtifactStore.ArtifactStoreError({
-        code: "transport_failed",
-        message: `the remote artifact tier did not finish a download within ${Duration.format(downloadDeadline)}`
       })
     /**
      * Reads a download body incrementally, refusing it the moment it exceeds
@@ -247,7 +264,7 @@ export const make = (
           HttpClientRequest.put(casUrl(digest)).pipe(
             HttpClientRequest.bodyUint8Array(bytes, "application/octet-stream")
           )
-        )
+        ).pipe(withDeadline("an upload", requestDeadline))
         if (!isOk(response)) return yield* Effect.fail(unexpectedStatus("an upload", response.status))
         return digest
       })
@@ -260,10 +277,7 @@ export const make = (
         // The deadline covers the whole exchange — request, headers, body —
         // because a tier that stalls mid-body is exactly as unanswering as
         // one that never accepts the connection.
-        const bytes = yield* download(digest).pipe(
-          Effect.timeout(downloadDeadline),
-          Effect.catchTag("TimeoutError", () => Effect.fail(downloadTimedOut()))
-        )
+        const bytes = yield* download(digest).pipe(withDeadline("a download", downloadDeadline))
         // The shared tier is the least trusted store there is: it is written
         // by machines this one has never met. Verifying the address here means
         // a mis-serving or compromised cache can waste a round trip but can
@@ -286,7 +300,9 @@ export const make = (
       Effect.gen(function*() {
         yield* Effect.annotateCurrentSpan({ digest })
         yield* ArtifactStore.validateDigest(digest)
-        const response = yield* send("an existence probe", HttpClientRequest.head(casUrl(digest)))
+        const response = yield* send("an existence probe", HttpClientRequest.head(casUrl(digest))).pipe(
+          withDeadline("an existence probe", requestDeadline)
+        )
         if (response.status === 404) return false
         if (!isOk(response)) return yield* Effect.fail(unexpectedStatus("an existence probe", response.status))
         return true
@@ -326,7 +342,7 @@ export const make = (
           // appearance so duplicate replies cannot cause duplicate uploads.
           const asked = new Set(requested)
           return decoded.missing.filter((digest) => asked.delete(digest))
-        })
+        }).pipe(withDeadline("a batched existence probe", requestDeadline))
     )
 
     return { put, get, has, findMissing }

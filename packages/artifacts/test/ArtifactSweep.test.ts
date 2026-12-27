@@ -6,6 +6,7 @@
  * freshens a loose object's mtime when a write deduplicates against it so
  * `git prune`'s expiry window keeps protecting re-referenced bytes.
  */
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import { describe, expect, it } from "@effect/vitest"
 import * as Clock from "effect/Clock"
 import * as Deferred from "effect/Deferred"
@@ -113,7 +114,7 @@ const memoryFs = (options: {
         if (options.utimesUnsupported === true || !files.has(path)) {
           return Effect.fail(new Error(`ENOTSUP: utimes ${path}`))
         }
-        mtimes.set(path, typeof mtime === "number" ? mtime : mtime.getTime())
+        mtimes.set(path, typeof mtime === "number" ? mtime * 1000 : mtime.getTime())
         return Effect.void
       })) as never,
     writeFile: ((path: string, content: Uint8Array) =>
@@ -173,6 +174,25 @@ describe("inventory", () => {
         [otherDigest, 2_000, bytes(other).length]
       ])
     }))
+
+  it.effect.each([false, true])(
+    "accepts Windows fanout separators, mixed listing %s",
+    (mixed) =>
+      Effect.gen(function*() {
+        const host = memoryFs({ seed: { [blobPath]: artifact }, mtimes: { [blobPath]: 1000 } })
+        const fs = {
+          ...host.fs,
+          readDirectory: () =>
+            Effect.succeed([
+              digest.slice(0, 2) + "\\" + digest,
+              ...(mixed ? [digest.slice(0, 2) + "/" + digest] : []),
+              digest.slice(0, 2) + "\\extra\\" + digest
+            ])
+        }
+        const listed = yield* withCrypto(ArtifactSweep.makeFileSystem(fs).inventory)
+        expect(listed.map((entry) => entry.digest)).toEqual([digest])
+      })
+  )
 
   it.effect("reports an empty inventory when the store never published", () =>
     Effect.gen(function*() {
@@ -415,13 +435,31 @@ describe("put freshens a deduplicated blob (git's loose-object freshening)", () 
       yield* withCrypto(store.put(bytes(artifact)))
       expect(host.writes).toEqual([])
       expect(host.utimesCalls).toEqual([blobPath])
-      expect(host.mtimes.get(blobPath)!).toBeGreaterThanOrEqual(before)
+      expect(host.mtimes.get(blobPath)).toBe(before)
       // The liveness half: a sweep that computed its bound before the freshen
       // now fails its fence, exactly like a laggard's fenced cache evict.
       const sweep = ArtifactSweep.makeFileSystem(host.fs)
       expect(yield* withCrypto(sweep.remove(digest, { ifUnmodifiedSinceMs: 1_000 }))).toBe(false)
       expect(text(host.files.get(blobPath))).toBe(artifact)
     }))
+
+  it.effect("stamps a real host's mtime with the current time, so the blob stays reclaimable", () =>
+    Effect.gen(function*() {
+      // Use a fixed clock so the expected timestamp and sweep bounds are exact.
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "flows-artifacts-" })
+      const options = { directory, durability: "best-effort" } as const
+      const store = ArtifactStore.makeFileSystem(fs, options)
+      const sweep = ArtifactSweep.makeFileSystem(fs, options)
+      yield* TestClock.adjust(1_700_000_000_000)
+      const now = yield* Clock.currentTimeMillis
+      yield* withCrypto(store.put(bytes(artifact)))
+      yield* withCrypto(store.put(bytes(artifact)))
+      const listed = yield* sweep.inventory
+      expect(listed.map((blob) => blob.modifiedAtMs)).toEqual([now])
+      expect(yield* sweep.remove(digest, { ifUnmodifiedSinceMs: now - 1 })).toBe(false)
+      expect(yield* sweep.remove(digest, { ifUnmodifiedSinceMs: now })).toBe(true)
+    }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)))
 
   it.effect("keeps the dedupe skip on a host without utimes while the blob exists", () =>
     Effect.gen(function*() {

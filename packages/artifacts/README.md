@@ -46,6 +46,18 @@ const layer = CombinedArtifacts.layer({
 })
 ```
 
+## Remote deadlines and local caching
+
+`RemoteArtifacts` allows 60 seconds for each operation by default. Set
+`downloadTimeout` for downloads and `requestTimeout` for direct uploads,
+`has` and `findMissing`. The batch deadline includes reading the response.
+Timeouts fail with `transport_failed`.
+
+`CombinedArtifacts.get` falls back to the remote tier on a local miss or
+corruption. A failed local write-back still returns the verified remote bytes.
+An explicit `put` requires local publication. Its opportunistic remote upload
+also obeys the combined store's `uploadTimeout`.
+
 ## The invariants
 
 - **Every read is digest-verified.** A truncated blob left by a crashing writer,

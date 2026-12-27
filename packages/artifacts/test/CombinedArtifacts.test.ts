@@ -75,6 +75,18 @@ describe("reads", () => {
       expect(text(yield* withCrypto(combined.get(digest)))).toBe(artifact)
     }))
 
+  it.effect("returns the remote bytes even when the local write-back fails", () =>
+    Effect.gen(function*() {
+      // `makeNoop` refuses the `put`, like a full or read-only disk.
+      const local = ArtifactStore.makeNoop({
+        get: (address) => Effect.fail(new ArtifactStore.ArtifactMissing({ code: "artifact_missing", digest: address }))
+      })
+      const remote = ArtifactStore.makeMemory()
+      yield* withCrypto(remote.put(bytes(artifact)))
+      const combined = CombinedArtifacts.make({ local, remote })
+      expect(text(yield* withCrypto(combined.get(digest)))).toBe(artifact)
+    }))
+
   it.effect("propagates a remote miss", () =>
     Effect.gen(function*() {
       const combined = CombinedArtifacts.make({
@@ -87,6 +99,16 @@ describe("reads", () => {
 })
 
 describe("writes", () => {
+  it.effect("still requires a successful local write for an explicit put", () =>
+    Effect.gen(function*() {
+      const remote = countingMemory()
+      const combined = CombinedArtifacts.make({ local: ArtifactStore.makeNoop(), remote: remote.store })
+      expect(yield* withCrypto(Effect.flip(combined.put(bytes(artifact))))).toBeInstanceOf(
+        ArtifactStore.ArtifactStoreError
+      )
+      expect(remote.calls).toEqual([])
+    }))
+
   it.effect("stores locally and uploads to the shared tier", () =>
     Effect.gen(function*() {
       const local = countingMemory()

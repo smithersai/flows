@@ -19,8 +19,10 @@ import * as Exit from "effect/Exit"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
+import * as PlatformError from "effect/PlatformError"
 import { TestClock } from "effect/testing"
 import * as ArtifactStore from "../src/ArtifactStore.ts"
+import * as CombinedArtifacts from "../src/CombinedArtifacts.ts"
 import { bytes, sha256, text, withCrypto } from "./Crypto.ts"
 
 const artifact = "shared-oversized-artifact-content"
@@ -405,6 +407,26 @@ describe("reads, probes, and refusals", () => {
       const host = memoryFs({ seed: { [blobPath]: artifact }, failReadOf: blobPath })
       const exit = yield* withCrypto(store(host).get(digest).pipe(Effect.exit))
       expect((errorOf(exit) as ArtifactStore.ArtifactStoreError).code).toBe("unavailable")
+    }))
+
+  it.effect("treats a blob removed after the existence check as a miss and falls back", () =>
+    Effect.gen(function*() {
+      const host = memoryFs({ seed: { [blobPath]: artifact } })
+      const racing = FileSystem.makeNoop({
+        ...host.fs,
+        readFile: () =>
+          Effect.fail(PlatformError.systemError({
+            _tag: "NotFound",
+            module: "FileSystem",
+            method: "readFile"
+          }))
+      })
+      const local = ArtifactStore.makeFileSystem(racing, { durability: "best-effort" })
+      expect(yield* withCrypto(Effect.flip(local.get(digest)))).toBeInstanceOf(ArtifactStore.ArtifactMissing)
+      const remote = ArtifactStore.makeMemory()
+      yield* withCrypto(remote.put(bytes(artifact)))
+      const combined = CombinedArtifacts.make({ local, remote })
+      expect(text(yield* withCrypto(combined.get(digest)))).toBe(artifact)
     }))
 
   it.effect.each<[string, string]>([
