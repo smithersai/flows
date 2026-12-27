@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Mark the statically imported Bun platform peer as required.
+- Use elapsed time for child process checks and support spaces in the module graph test path.
+
 ### Added
 
 - Initial extraction from the dissolved `@smthrs/host`. `BunHost`,

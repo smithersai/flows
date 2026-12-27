@@ -32,11 +32,11 @@ runHostContract("BunHost", BunHost.layer, {
 const nodeErrorCode = (error: unknown): unknown =>
   typeof error === "object" && error !== null && "code" in error ? error.code : undefined
 
-const waitForEsrch = (pid: number) =>
+const waitForEsrch = (probe: () => void) =>
   Effect.retry(
     Effect.suspend(() => {
       try {
-        process.kill(pid, 0)
+        probe()
         return Effect.fail("alive" as const)
       } catch (error) {
         return nodeErrorCode(error) === "ESRCH" ? Effect.void : Effect.die(error)
@@ -46,7 +46,16 @@ const waitForEsrch = (pid: number) =>
   )
 
 describe.skipIf(process.platform === "win32")("BunHost child-process lifecycle under Node", () => {
-  it.effect("reaps the child OS process when its owning fiber is interrupted", () =>
+  it.live("retries a live child until it disappears", () =>
+    Effect.gen(function*() {
+      let attempts = 0
+      yield* waitForEsrch(() => {
+        if (++attempts === 2) throw Object.assign(new Error("gone"), { code: "ESRCH" })
+      })
+      expect(attempts).toBe(2)
+    }))
+
+  it.live("reaps the child OS process when its owning fiber is interrupted", () =>
     Effect.gen(function*() {
       const pid = yield* (
         Effect.gen(function*() {
@@ -69,7 +78,7 @@ describe.skipIf(process.platform === "win32")("BunHost child-process lifecycle u
         }).pipe(Effect.provide(BunHost.layer))
       )
 
-      yield* (waitForEsrch(pid))
+      yield* waitForEsrch(() => process.kill(pid, 0))
       let livenessError: unknown
       try {
         process.kill(pid, 0)

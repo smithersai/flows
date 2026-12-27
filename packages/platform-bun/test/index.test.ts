@@ -10,6 +10,8 @@ import * as KernelFileSystem from "@smthrs/kernel/FileSystem"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import { build } from "esbuild"
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import * as BunFileSystem from "../src/BunFileSystem.ts"
 import * as BunHost from "../src/BunHost.ts"
@@ -38,10 +40,22 @@ describe("@smthrs/platform-bun barrel", () => {
 })
 
 describe("@smthrs/platform-bun module graph", () => {
+  it("requires the platform peer imported by BunHost", () => {
+    const manifest: {
+      readonly peerDependencies: Readonly<Record<string, string>>
+      readonly devDependencies: Readonly<Record<string, string>>
+      readonly peerDependenciesMeta?: Readonly<Record<string, { readonly optional?: boolean }>>
+    } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
+    const peer = "@effect/platform-bun"
+    expect(manifest.peerDependencies[peer]).toBeDefined()
+    expect(manifest.peerDependencies[peer]).toBe(manifest.devDependencies[peer])
+    expect(manifest.peerDependenciesMeta?.[peer]?.optional).not.toBe(true)
+  })
+
   it("never resolves @smthrs/platform-browser", async () => {
     const result = await build({
       bundle: true,
-      entryPoints: [new URL("../src/index.ts", import.meta.url).pathname],
+      entryPoints: [fileURLToPath(new URL("../src/index.ts", import.meta.url))],
       external: ["effect", "effect/*", "@effect/*", "node:*"],
       format: "esm",
       logLevel: "silent",

@@ -88,11 +88,6 @@
   "peerDependencies": {
     "@effect/platform-bun": "4.0.0-rc.108"
   },
-  "peerDependenciesMeta": {
-    "@effect/platform-bun": {
-      "optional": true
-    }
-  },
   "devDependencies": {
     "@effect/language-service": "0.87.1",
     "@effect/platform-bun": "4.0.0-rc.108",

@@ -6,6 +6,10 @@ The Bun Host bundle for `flows`.
 Jujutsu services. It uses the same atomic filesystem adapter as the Node
 host. The Jujutsu service comes from `@smthrs/jj`.
 
+The root module imports the Bun HTTP client and child process spawner at load
+time. Install the required peer `@effect/platform-bun@4.0.0-rc.108` alongside
+`@smthrs/platform-bun`, including when running under Node.
+
 For this revision use Node.js 22.19 or later and pnpm 11.21.0. From the
 repository root, install the locked workspace and enter the package.
 
@@ -48,7 +52,7 @@ behind the capability kernel's back. Bun does **not** depend on
 | Module          | What it provides                                                                                                |
 | --------------- | --------------------------------------------------------------------------------------------------------------- |
 | `BunHost`       | The complete closed Host bundle, plus `layer`; re-exports Effect's `BunChildProcessSpawner` and `BunHttpClient` |
-| `BunFileSystem` | Effect filesystem backed by the Node host's atomic adapter |
+| `BunFileSystem` | Effect filesystem backed by the Node host's atomic adapter                                                      |
 
 [`BunFileSystem.layer`](src/BunFileSystem.ts) delegates to
 `@smthrs/platform-node/AtomicFileSystem`. The [host test](test/index.test.ts)
