@@ -10,6 +10,9 @@
 
 ### Fixed
 
+- Ordered work inside continuations and prevented lane merges from creating dependency cycles.
+- Preserved planned references and collection inputs, checked callee effects against the caller and rejected attempts to enumerate symbolic results.
+
 - Replaced the provisional `skill_parser_not_implemented` failure with complete
   Agent Skills YAML parsing. Callers now receive the stable
   `skill_missing_frontmatter`, `skill_invalid_frontmatter`,

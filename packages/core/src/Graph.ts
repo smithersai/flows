@@ -271,13 +271,22 @@ const plannedDescriptor = (value: unknown): PlannedValueDescriptor | undefined =
 
 const plannedValue = (from: string, path: ReadonlyArray<string> = []): unknown => {
   const target = (): undefined => undefined
+  const rejectEnumeration = (): never => {
+    throw new Node.NodeBuildError({
+      code: "invalid_continuation",
+      member: from,
+      message: `Cannot spread or iterate the planned result of "${from}". Select a field or index instead.`
+    })
+  }
   return new Proxy(target, {
     get: (_target, key) => {
       if (key === PlannedValueTypeId) return { from, path }
       if (key === Symbol.toPrimitive) return () => `[planned:${path.join(".")}]`
       if (key === "then") return undefined
+      if (key === Symbol.iterator) return rejectEnumeration()
       return plannedValue(from, [...path, String(key)])
     },
+    ownKeys: rejectEnumeration,
     apply: () => plannedValue(from, path)
   })
 }
@@ -291,10 +300,10 @@ const plannedInputRefs = (
     return [{ _tag: "Ref", from: descriptor.from, path: descriptor.path }]
   }
   if (value === null || (typeof value !== "object" && typeof value !== "function")) return []
-  if (seen.has(value)) return []
+  if (Schema.isSchema(value) || Flow.isFlow(value) || seen.has(value)) return []
   seen.add(value)
   const refs: Array<KeyMaterial.InputRef> = []
-  if (Array.isArray(value)) {
+  if (Array.isArray(value) || value instanceof Map || value instanceof Set) {
     for (const item of value) refs.push(...plannedInputRefs(item, seen))
   } else {
     for (const key of Object.keys(value).sort()) {
@@ -341,8 +350,17 @@ const reflection = (value: unknown, seen: Set<object> = new Set()): unknown => {
   }
   if (Schema.isSchema(value)) return schemaIdentity(value)
   if (typeof value === "function") return { _tag: "Function" }
+  if (value instanceof Date) return { _tag: "Date", value: String(value.getTime()) }
   if (seen.has(value)) return { _tag: "Circular" }
   seen.add(value)
+  if (value instanceof Map || value instanceof Set) {
+    const result = {
+      _tag: value instanceof Map ? "Map" : "Set",
+      values: [...value].map((item: unknown) => reflection(item, seen))
+    }
+    seen.delete(value)
+    return result
+  }
   if (Array.isArray(value)) {
     const result = value.map((item) => reflection(item, seen))
     seen.delete(value)
@@ -478,7 +496,9 @@ export const build = (
             `${id}.all.${key}`,
             childAnnotations,
             normalizedCapabilities,
-            narrowedEnvelope
+            narrowedEnvelope,
+            noInput,
+            prerequisites
           )
           depend(child.id, "value")
         }
@@ -490,7 +510,9 @@ export const build = (
           `${id}.map`,
           childAnnotations,
           normalizedCapabilities,
-          narrowedEnvelope
+          narrowedEnvelope,
+          noInput,
+          prerequisites
         )
         depend(first.id, "value")
         break
@@ -501,7 +523,9 @@ export const build = (
           `${id}.andThen`,
           childAnnotations,
           normalizedCapabilities,
-          narrowedEnvelope
+          narrowedEnvelope,
+          noInput,
+          prerequisites
         )
         const next = ast.next ?? (() => {
           const continuation = internal.operation(ast)
@@ -546,7 +570,8 @@ export const build = (
             flowAnnotations,
             normalizedCapabilities.filter((capability) => flow.capabilities.includes(capability)),
             flow.effects ?? narrowedEnvelope,
-            ast.input
+            ast.input,
+            prerequisites
           )
           depend(child.id, "value")
         }
@@ -555,7 +580,12 @@ export const build = (
     }
 
     if (envelope !== undefined && declaredEffects !== undefined) {
-      const narrowed = Effects.narrow(envelope, declaredEffects)
+      // The body runs with the callee's effects even if a call-site annotation
+      // advertises a different declaration. Check both against the caller.
+      const declared = Effects.narrow(envelope, declaredEffects)
+      const narrowed = declared.ok && flow?.effects !== undefined && flow.effects !== declaredEffects
+        ? Effects.narrow(envelope, flow.effects)
+        : declared
       if (!narrowed.ok) {
         observedDiagnostics.push(new GraphBuildError({ code: narrowed.code, paths: [...narrowed.paths] }))
       }
@@ -564,15 +594,11 @@ export const build = (
     const inputs: Array<KeyMaterial.InputRef> = []
     if (effectiveCallInput !== noInput) {
       inputs.push({ _tag: "Literal", value: reflection(effectiveCallInput) })
-      const seenRefs = new Set<string>()
-      for (const ref of plannedInputRefs(effectiveCallInput)) {
-        if (ref._tag !== "Ref") continue
-        const identity = `${ref.from}\u0000${ref.path.join("\u0000")}`
-        if (seenRefs.has(identity)) continue
-        seenRefs.add(identity)
-        inputs.push(ref)
-      }
+      // Each occurrence identifies a field in the reflected literal. Collapsing
+      // repeats loses which producer supplies the last field of { a, b, c }.
+      inputs.push(...plannedInputRefs(effectiveCallInput))
     }
+    if (ast._tag === "Succeed") inputs.push(...plannedInputRefs(ast.value))
     for (const dependency of dependencies) {
       inputs.push(
         continuationDependencies.has(dependency)
@@ -764,6 +790,9 @@ export const build = (
       { from: laneConflict.right.id, to: mergeId, reason: "lane-merge" }
     )
     for (const consumerId of consumers) {
+      // Serialization or another merge may already put this consumer upstream
+      // of a writer. Waiting for that writer here would close a cycle.
+      if (reachable(consumerId, mergeId)) continue
       const consumer = nodeById.get(consumerId)
       if (consumer !== undefined) addDependency(consumer, mergeId, "lane-merge")
     }
