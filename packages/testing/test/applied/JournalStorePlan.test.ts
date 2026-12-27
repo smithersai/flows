@@ -50,7 +50,7 @@ describe("journal store plan assertions", () => {
         const journal = yield* JournalPackage.Journal.Journal
         const runId = "journal-store-plan" as JournalPackage.JournalEvent.RunId
         const sourceId = "journal-store-plan" as JournalPackage.JournalEvent.SourceId
-        yield* journal.emitDurable({
+        yield* journal.emitDurableUnfenced({
           runId,
           sourceId,
           eventType: "step.completed",
@@ -61,7 +61,7 @@ describe("journal store plan assertions", () => {
             value: { idempotencyKey: "read-pr:1" }
           }
         })
-        yield* journal.emitDurable({
+        yield* journal.emitDurableUnfenced({
           runId,
           sourceId,
           eventType: "effect.completed",

@@ -111,7 +111,7 @@ export const make = (fixture: Fixture, options: Options = {}): Effect.Effect<Rep
           }
           const call = selected.call
           const events = Stream.fromIterable(call.events)
-          return call.failure === undefined ? events : Stream.concat(events)(Stream.fail(call.failure))
+          return call.failure === undefined ? events : Stream.concat(events, Stream.fail(call.failure))
         }))
         return Stream.unwrap(selection)
       }

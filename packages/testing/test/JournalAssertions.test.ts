@@ -30,6 +30,15 @@ describe("JournalAssertions", () => {
     expect(expectJournal(entries).prefix(1)).toEqual(entries.slice(0, 2))
   })
 
+  it("takes an inclusive prefix by journal index even across gaps", () => {
+    const sparse = entries.map((entry, i) => ({ ...entry, index: 3 + 4 * i }))
+    const journal = expectJournal(sparse)
+    for (let bound = 0; bound <= 12; bound++) {
+      const count = bound < 3 ? 0 : bound < 7 ? 1 : bound < 11 ? 2 : 3
+      expect(journal.prefix(bound)).toEqual(sparse.slice(0, count))
+    }
+  })
+
   it("fails unsupported journal assertions", async () => {
     const journal = expectJournal(entries)
     const missing = await Effect.runPromise(journal.executed("missing").pipe(Effect.flip))
