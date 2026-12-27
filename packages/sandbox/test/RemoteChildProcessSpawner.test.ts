@@ -52,6 +52,25 @@ describe("RemoteChildProcessSpawner", () => {
       expect(provider.state.commands).toEqual(["printf 'a b' | grep a"])
     }))
 
+  it.effect("forwards cwd and environment separately from the rendered command", () =>
+    Effect.gen(function*() {
+      const observed: Array<unknown> = []
+      const provider = RemoteChildProcessSpawner.Provider.of({
+        session: "options-session",
+        open: () => Effect.void,
+        spawn: (command, options) =>
+          Effect.sync(() => {
+            observed.push({ command, options })
+            return { stdout: Stream.empty, stderr: Stream.empty, exitCode: Effect.succeed(0) }
+          })
+      })
+      const options = { cwd: "/workspace/a directory", env: { MODE: "test value", EMPTY: "" } }
+      yield* Effect.flatMap(ChildProcessSpawner, (spawner) =>
+        spawner.exitCode(ChildProcess.make("run", [], options))
+      ).pipe(Effect.provide(RemoteChildProcessSpawner.layer(provider)))
+      expect(observed).toEqual([{ command: "run", options }])
+    }))
+
   it.effect("renders shell commands under the exact unquoted line the provider executes", () =>
     Effect.gen(function*() {
       const provider = RemoteChildProcessSpawner.TestRemote.make({

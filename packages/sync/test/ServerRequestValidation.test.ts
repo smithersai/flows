@@ -23,7 +23,7 @@ const entry = (sequence: number) =>
   })
 
 describe("SyncServer request validation", () => {
-  it.effect("pins duplicate cursors as first-wins for reads but last-write for response state", () =>
+  it.effect("advances the first matching cursor to the last delivered entry", () =>
     Effect.gen(function*() {
       const observedAfter: Array<JournalEvent.Seq | undefined> = []
       const response = yield* (
@@ -53,11 +53,37 @@ describe("SyncServer request validation", () => {
         )
       )
 
-      // CONTRACT: malformed duplicate cursors currently diverge: cursorOf uses
-      // the first item, while the response Map was initialized by the last one.
       expect(observedAfter).toEqual([0])
       expect(response.entries.map((value) => value.seq)).toEqual([1, 2])
       expect(response.cursors).toEqual([{ runId, afterSeq: 2 }])
+    }))
+
+  it.effect("keeps the queried cursor on an empty page even with conflicting duplicates", () =>
+    Effect.gen(function*() {
+      const observed: Array<JournalEvent.Seq | undefined> = []
+      const services = Layer.mergeAll(
+        Journal.layerNoop({
+          entries: ({ after }) => {
+            observed.push(after)
+            return Effect.succeed({ entries: [], hasMore: false })
+          }
+        }),
+        RunCatalog.layerStatic([runId]),
+        SyncPrincipal.layerWorkspace("validation-suite")
+      )
+      yield* Effect.gen(function*() {
+        const server = yield* SyncServer.makeLive
+        for (const [first, second] of [[0, 2], [2, 0]] as const) {
+          const response = yield* server.read({
+            scope: { _tag: "Run", runId },
+            cursors: [{ runId, afterSeq: seq(first) }, { runId, afterSeq: seq(second) }],
+            limit: 10
+          })
+          expect(response.entries).toEqual([])
+          expect(response.cursors).toEqual([{ runId, afterSeq: first }])
+        }
+      }).pipe(Effect.provide(services))
+      expect(observed).toEqual([0, 2])
     }))
 
   it.effect("pins the absence of server-side upper bounds for limit and credit", () =>

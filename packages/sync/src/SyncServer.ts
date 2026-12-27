@@ -242,7 +242,11 @@ export const makeLiveWith = (
       Effect.gen(function*() {
         const runIds = yield* runIdsFor(request.scope, request.capability)
         const entries: Array<JournalEvent.Entry> = []
-        const cursors = new Map(request.cursors.map((cursor) => [cursor.runId, cursor.afterSeq]))
+        // Match cursorOf on subscriptions. An empty page must retain the position we queried.
+        const cursors = new Map<JournalEvent.RunId, JournalEvent.Seq>()
+        for (const { runId, afterSeq } of request.cursors) {
+          if (!cursors.has(runId)) cursors.set(runId, afterSeq)
+        }
         let done = true
         let frameBytes = 0
         for (const runId of runIds) {
@@ -250,7 +254,7 @@ export const makeLiveWith = (
             done = false
             break
           }
-          const after = cursorOf(request.cursors, runId)
+          const after = cursors.get(runId)
           const page = yield* journal.entries({
             runId,
             ...(after === undefined ? {} : { after }),
