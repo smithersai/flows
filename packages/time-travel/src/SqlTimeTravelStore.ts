@@ -11,11 +11,9 @@
  * The derived reads — state and attempts at a frame — are folds over journal
  * records rather than columns, because the run row holds only the *latest*
  * state. The store is SQLite-dialect only: the schema's CHECK constraints use
- * `typeof()` and `json_valid`, the reads use `json_extract` with `$` paths,
- * and the archive writes use `INSERT OR IGNORE`, none of which Postgres or
- * MySQL parse. Any SQLite-speaking `SqlClient` (wa-sqlite, libsql, node or
- * bun SQLite) runs it; a genuinely generic dialect would have to abstract the
- * JSON functions and the constraint syntax, which is a redesign, not an edit.
+ * `typeof()` and `json_valid`, and the reads use `json_extract` with `$` paths
+ * and SQLite JSON functions. This works with any SQLite-speaking `SqlClient`
+ * (wa-sqlite, libsql, Node or Bun SQLite).
  *
  * @since 0.1.0
  */
@@ -235,12 +233,12 @@ const AttemptPayload = Schema.Struct({
   attempt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 })
 const attemptRef = Schema.decodeUnknownOption(AttemptPayload)
+const snapshotPointer = Schema.decodeUnknownOption(Schema.Struct({ snapshotId: Schema.NonEmptyString }))
 
 /**
- * Builds the SQL-backed store, running {@link migrate} first so a fresh
- * database is usable without a separate setup step. The `SqlClient`
- * requirement is a SQLite dialect requirement, not a portable one — see the
- * module header.
+ * Builds the SQL-backed store and runs {@link migrate} for its own tables.
+ * Install the journal and engine schema first. On a fresh SQLite database,
+ * use this package's `Migrations.run` to install the full schema.
  *
  * Writes go through `DurableWriter` rather than straight to `SqlClient`, so a
  * rewind's audit row, receipts, and truncation land under the same durability
@@ -254,7 +252,16 @@ export const make: Effect.Effect<TimeTravelStore.Service, never, DurableWriter |
     const sql = yield* Effect.service(SqlClient.SqlClient)
     const writer = yield* DurableWriter
 
-    yield* migrate.pipe(Effect.mapError(() => undefined), Effect.orDie)
+    yield* migrate.pipe(
+      Effect.mapError((cause) =>
+        error(
+          "unknown",
+          "Time travel migration failed. Install the engine schema including flows_journal_events first.",
+          cause
+        )
+      ),
+      Effect.orDie
+    )
 
     /**
      * Every lineage edge, forks and engine child spawns as ONE tree.
@@ -264,6 +271,8 @@ export const make: Effect.Effect<TimeTravelStore.Service, never, DurableWriter |
      * read. Fork edges stay in `flows_time_travel_edges`; child edges are
      * DERIVED from the parent's own journal, which is the only one of the three
      * stores of this tree that carries the `parentSeq` a frame needs.
+     * A copied spawn is evidence about the original parent. Only a spawn
+     * written by this run gives it a child to cancel or truncate.
      */
     const allEdges = sql<EdgeRow>`
       SELECT parent_run_id, parent_seq, child_run_id, kind, attached
@@ -279,10 +288,16 @@ export const make: Effect.Effect<TimeTravelStore.Service, never, DurableWriter |
         AND json_extract(payload_json, '$.effect.kind') = ${spawnEffectKind}
         AND json_extract(payload_json, '$.effect.status') = 'succeeded'
         AND json_extract(payload_json, '$.effect.output.childRunId') IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM flows_time_travel_edges AS fork
+          WHERE fork.child_run_id = flows_journal_events.run_id AND fork.kind = 'fork'
+            AND flows_journal_events.seq <= fork.parent_seq
+            AND instr(flows_journal_events.event_id, 'fork:' || flows_journal_events.run_id || ':') = 1
+        )
     `.pipe(Effect.flatMap(decodeEdges), Effect.mapError(mapError))
 
     /**
-     * Reads one event type's lineage-filtered prefix.
+     * Reads the lineage-filtered prefix for the requested event types.
      *
      * An entry with no `meta.lineageId` is kept: records written before lineage
      * was minted, and records from producers outside the engine, are still
@@ -291,13 +306,13 @@ export const make: Effect.Effect<TimeTravelStore.Service, never, DurableWriter |
     const prefix = (
       runId: string,
       frame: TimeTravelStore.Snapshot["frame"],
-      eventType: string
+      ...eventTypes: Array<string>
     ) =>
-      sql<{ readonly seq: number; readonly payload_json: string }>`
-        SELECT seq, payload_json FROM flows_journal_events
+      sql<{ readonly seq: number; readonly payload_json: string; readonly event_type: string }>`
+        SELECT seq, payload_json, event_type FROM flows_journal_events
         WHERE run_id = ${runId}
           AND seq <= ${frame.seq}
-          AND event_type = ${eventType}
+          AND ${sql.in("event_type", eventTypes)}
           AND (
             json_extract(meta_json, '$.lineageId') IS NULL
             OR json_extract(meta_json, '$.lineageId') = ${frame.lineageId}
@@ -337,24 +352,41 @@ export const make: Effect.Effect<TimeTravelStore.Service, never, DurableWriter |
      * inherits, and the fork replays its recorded failure rather than re-running
      * the body.
      */
-    const attemptsAtFrame = (
-      runId: string,
-      frame: TimeTravelStore.Snapshot["frame"]
-    ): Effect.Effect<ReadonlyArray<TimeTravelStore.AttemptRef>, TimeTravelError> =>
-      prefix(runId, frame, "flows.engine.attempt-started").pipe(
-        Effect.flatMap((rows) =>
-          Effect.gen(function*() {
-            const refs = new Map<string, TimeTravelStore.AttemptRef>()
-            for (const row of rows) {
-              const payload = yield* decodeJson(row.payload_json)
-              const decoded = attemptRef(payload)
-              if (decoded._tag === "None") continue
-              refs.set(`${decoded.value.stepKeyDigest}:${decoded.value.attempt}`, decoded.value)
-            }
-            return [...refs.values()]
-          })
+    const attemptHistory = (runId: string, frame: TimeTravelStore.Snapshot["frame"]) =>
+      Effect.gen(function*() {
+        const rows = yield* prefix(
+          runId,
+          frame,
+          "flows.engine.attempt-started",
+          "flows.engine.attempt-finished",
+          "flows.engine.snapshot-identified"
         )
-      )
+        const history = new Map<string, {
+          ref: TimeTravelStore.AttemptRef
+          finished: boolean
+          snapshotId?: string
+        }>()
+        for (const row of rows) {
+          const payload = yield* decodeJson(row.payload_json)
+          const decoded = attemptRef(payload)
+          if (decoded._tag === "None") continue
+          const ref = decoded.value
+          const key = `${ref.stepKeyDigest}:${ref.attempt}`
+          if (row.event_type === "flows.engine.attempt-started") {
+            history.set(key, { ref, finished: false })
+            continue
+          }
+          const attempt = history.get(key)
+          if (attempt === undefined) continue
+          if (row.event_type === "flows.engine.attempt-finished") {
+            attempt.finished = true
+          } else {
+            const pointer = snapshotPointer(payload)
+            if (pointer._tag === "Some") attempt.snapshotId = pointer.value.snapshotId
+          }
+        }
+        return [...history.values()]
+      })
 
     return TimeTravelStore.make({
       snapshotAt: Effect.fn("TimeTravelStore.snapshotAt")((runId, frame) =>
@@ -405,7 +437,7 @@ export const make: Effect.Effect<TimeTravelStore.Service, never, DurableWriter |
       ),
       attemptsAt: Effect.fn("TimeTravelStore.attemptsAt")((runId, frame) =>
         Effect.annotateCurrentSpan({ runId, lineageId: frame.lineageId, seq: frame.seq }).pipe(
-          Effect.andThen(attemptsAtFrame(runId, frame))
+          Effect.andThen(Effect.map(attemptHistory(runId, frame), (rows) => rows.map(({ ref }) => ref)))
         )
       ),
       descendants: Effect.fn("TimeTravelStore.descendants")((runId, frame) =>
@@ -526,14 +558,20 @@ export const make: Effect.Effect<TimeTravelStore.Service, never, DurableWriter |
               }
               const rows = yield* allEdges
               const descendants = descendantsFrom(rows, runId, frame)
+              if (descendants.attachedRunIds.has(runId)) {
+                return yield* Effect.fail(error("invalid", `run ${runId} is its own attached descendant`))
+              }
               const nowMs = yield* Clock.currentTimeMillis
               const parentCount = yield* sql<{ readonly count: number }>`
             SELECT COUNT(*) AS count FROM flows_journal_events
             WHERE run_id = ${runId} AND seq > ${frame.seq}
           `
+              // Sequence numbers can be reused after truncation. The archive
+              // holds one generation per coordinate. Reject any conflict so
+              // the transaction retains the newer live history in full.
               let archived = Number(parentCount[0]!.count)
               yield* sql`
-            INSERT OR IGNORE INTO flows_time_travel_archive
+            INSERT INTO flows_time_travel_archive
             SELECT run_id, seq, event_id, source_id, source_seq, emitted_at_ms,
                    event_type, payload_json, meta_json, ${nowMs}
             FROM flows_journal_events
@@ -543,6 +581,10 @@ export const make: Effect.Effect<TimeTravelStore.Service, never, DurableWriter |
             DELETE FROM flows_journal_events
             WHERE run_id = ${runId} AND seq > ${frame.seq}
           `
+              yield* sql`
+            DELETE FROM flows_time_travel_snapshots
+            WHERE run_id = ${runId} AND seq > ${frame.seq}
+          `
               for (const childRunId of descendants.attachedRunIds) {
                 const count = yield* sql<{ readonly count: number }>`
               SELECT COUNT(*) AS count FROM flows_journal_events
@@ -550,12 +592,13 @@ export const make: Effect.Effect<TimeTravelStore.Service, never, DurableWriter |
             `
                 archived += Number(count[0]!.count)
                 yield* sql`
-              INSERT OR IGNORE INTO flows_time_travel_archive
+              INSERT INTO flows_time_travel_archive
               SELECT run_id, seq, event_id, source_id, source_seq, emitted_at_ms,
                      event_type, payload_json, meta_json, ${nowMs}
               FROM flows_journal_events WHERE run_id = ${childRunId}
             `
                 yield* sql`DELETE FROM flows_journal_events WHERE run_id = ${childRunId}`
+                yield* sql`DELETE FROM flows_time_travel_snapshots WHERE run_id = ${childRunId}`
               }
               for (const edge of descendants.attached) {
                 yield* sql`DELETE FROM flows_time_travel_edges WHERE child_run_id = ${edge.childRunId}`
@@ -672,8 +715,27 @@ export const make: Effect.Effect<TimeTravelStore.Service, never, DurableWriter |
                * from a future it was forked away from. The `attempt-started`
                * fold names exactly the rows the copied prefix can explain.
                */
-              const attempts = yield* attemptsAtFrame(parentRunId, frame)
-              for (const ref of attempts) {
+              const attempts = yield* attemptHistory(parentRunId, frame)
+              for (const { ref, finished, snapshotId } of attempts) {
+                if (!finished) {
+                  // The parent row reflects its latest state. Rebuild only the
+                  // admission and any pre-image visible in the copied prefix.
+                  // The engine adopts a running row on the next dispatch.
+                  yield* sql`
+                    INSERT INTO flows_attempts
+                      (run_id, step_key_digest, attempt, state, started_at_ms, meta_json)
+                    SELECT ${runId}, step_key_digest, attempt, 'running', started_at_ms,
+                      json_patch('{}', json_object(
+                        'tier', json_extract(meta_json, '$.tier'),
+                        'nondeterministic', json(CASE WHEN json_extract(meta_json, '$.nondeterministic') = 1 THEN 'true' END),
+                        'snapshotId', ${snapshotId ?? null}
+                      ))
+                    FROM flows_attempts
+                    WHERE run_id = ${parentRunId} AND step_key_digest = ${ref.stepKeyDigest}
+                      AND attempt = ${ref.attempt}
+                  `
+                  continue
+                }
                 yield* sql`
               INSERT INTO flows_attempts (
                 run_id, step_key_digest, attempt, state, started_at_ms, finished_at_ms,

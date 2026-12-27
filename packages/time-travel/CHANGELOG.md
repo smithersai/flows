@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Kept child histories with the run that spawned them when a fork rewinds.
+- Rebuilt unfinished attempts from evidence available at the fork frame.
+- Removed stale snapshot anchors during truncation in both stores.
+- Refused cyclic truncations that would erase the retained history of a run.
+- Prevented SQL archive conflicts from silently dropping newer events.
+- Preserved migration failure causes and documented the engine schema prerequisite.
+
 ### Changed
 
 - `SqlTimeTravelStore` now requires Effect's `SqlClient` service plus

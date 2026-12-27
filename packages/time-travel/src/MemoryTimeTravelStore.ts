@@ -298,6 +298,9 @@ export const make = (options: Options = {}): TimeTravelStore.Service & { readonl
         Effect.andThen(atomic(() => {
           fail("archiveAndTruncate:start")
           const descendants = descendantsFrom(edges, runId, frame)
+          if (descendants.attachedRunIds.has(runId)) {
+            throw error("invalid", `run ${runId} is its own attached descendant`)
+          }
           const doomed = records.filter((record) =>
             (record.runId === runId && record.seq > frame.seq) ||
             descendants.attachedRunIds.has(record.runId)
@@ -311,8 +314,11 @@ export const make = (options: Options = {}): TimeTravelStore.Service & { readonl
               descendants.attachedRunIds.has(record.runId)
             )
           )
-          const attachedChildren = new Set(descendants.attached.map((edge) => edge.childRunId))
-          edges = edges.filter((edge) => !attachedChildren.has(edge.childRunId))
+          snapshots = snapshots.filter((snapshot) =>
+            !(snapshot.runId === runId && snapshot.frame.seq > frame.seq) &&
+            !descendants.attachedRunIds.has(snapshot.runId)
+          )
+          edges = edges.filter((edge) => !descendants.attachedRunIds.has(edge.childRunId))
           receipts.push(...newReceipts)
           fail("archiveAndTruncate:commit")
           return { archived: doomed.length, orphaned: descendants.detached }

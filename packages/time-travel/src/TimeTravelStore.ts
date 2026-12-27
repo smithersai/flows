@@ -224,7 +224,7 @@ export interface Service {
    */
   readonly attemptsAt: (runId: string, frame: Frame) => Effect.Effect<ReadonlyArray<AttemptRef>, TimeTravelError>
   /**
-   * The lineage edges hanging off this run at or after a frame, split into the
+   * The lineage edges hanging off this run after a frame, split into the
    * children a rewind must resolve and the ones already detached from it.
    */
   readonly descendants: (runId: string, frame: Frame) => Effect.Effect<Descendants, TimeTravelError>
@@ -244,7 +244,9 @@ export interface Service {
   /**
    * Truncates a run back to a frame, moving the records above it into the
    * archive rather than deleting them, and persisting the compensation
-   * `receipts` that justified the truncation.
+   * `receipts` that justified the truncation. Snapshot anchors for the
+   * discarded history are removed in the same transaction. The SQL store
+   * refuses to overwrite an already archived coordinate.
    *
    * The mutation is fenced on the caller's ownership of the run: the commit
    * re-checks `flows_runs` for `owner` inside the same transaction, and a
@@ -267,7 +269,7 @@ export interface Service {
   /**
    * Branches a new run off `parentRunId` at a frame, copying the journal
    * prefix and the attempts that existed there, and recording the `fork`
-   * lineage edge. The parent is untouched and keeps running.
+   * lineage edge. The parent must be settled and remains untouched.
    */
   readonly createFork: (parentRunId: string, frame: Frame) => Effect.Effect<Fork, TimeTravelError>
   /**

@@ -3,6 +3,7 @@ import * as DatabaseModule from "@smthrs/database/DurableWriter"
 import * as NodeDatabase from "@smthrs/database/node/NodeDatabase"
 import * as TestDatabase from "@smthrs/database/test/TestDatabase"
 import * as Migrations from "@smthrs/engine-store/Migrations"
+import * as Cause from "effect/Cause"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
@@ -844,4 +845,144 @@ describe("SqlTimeTravelStore.createFork", () => {
         expect(failure).toMatchObject({ code: "unknown", message: "could not materialize executable fork state" })
       }))
   }
+})
+
+describe("history isolation", () => {
+  const frame = (seq: number) => ({ lineageId: "main", seq })
+  const append = (sql: SqlClient.SqlClient, runId: string, seq: number, type: string, payload: unknown) =>
+    sql`
+      INSERT INTO flows_journal_events
+        (run_id, seq, event_id, source_id, source_seq, emitted_at_ms, event_type, payload_json, meta_json)
+      VALUES (${runId}, ${seq}, ${runId + "-" + seq + "-" + type}, 'fixture', ${seq}, 0, ${type},
+        ${JSON.stringify(payload)}, '{"lineageId":"main"}')
+    `
+
+  it.effect("explains the journal prerequisite when building the store on an empty database", () =>
+    Effect.gen(function*() {
+      const exit = yield* Effect.exit(SqlTimeTravelStore.make.pipe(Effect.provide(TestDatabase.layer)))
+      expect(exit._tag === "Failure" && Cause.squash(exit.cause)).toMatchObject({
+        code: "unknown",
+        message: expect.stringContaining("flows_journal_events"),
+        cause: expect.anything()
+      })
+    }))
+
+  it.effect("does not adopt spawns copied from the parent or an earlier fork", () =>
+    run((store, sql) =>
+      Effect.gen(function*() {
+        yield* insertRun(sql, "parent")
+        const spawn = (runId: string, seq: number, childRunId: string) =>
+          append(sql, runId, seq, "flows.time-travel.effect-boundary", {
+            effect: {
+              kind: "flows/engine-store/child-spawn",
+              status: "succeeded",
+              output: { childRunId, attached: true }
+            }
+          })
+        yield* append(sql, "child", 0, "test", {})
+        yield* spawn("parent", 5, "child")
+        const fork = yield* store.createFork("parent", frame(6))
+        yield* spawn(fork.runId, 8, "new-child")
+        const nested = yield* store.createFork(fork.runId, frame(8))
+        expect((yield* store.descendants(nested.runId, frame(3))).attached).toEqual([])
+        expect((yield* store.descendants(fork.runId, frame(3))).attached.map((edge) => edge.childRunId))
+          .toEqual(["new-child"])
+        yield* sql`UPDATE flows_runs SET status = 'running', owner_host_id = 'host-a', owner_pid = 1234,
+          owner_nonce = 'nonce', heartbeat_at_ms = 0 WHERE run_id = ${fork.runId}`
+        yield* store.archiveAndTruncate(fork.runId, frame(3), [], owner)
+        expect(yield* sql`SELECT seq FROM flows_journal_events WHERE run_id = 'child'`).toEqual([{ seq: 0 }])
+        expect((yield* store.descendants("parent", frame(3))).attached.map((edge) => edge.childRunId))
+          .toEqual(["child"])
+      })
+    ))
+
+  it.effect("copies a terminal attempt only when the frame includes its finish", () =>
+    run((store, sql) =>
+      Effect.gen(function*() {
+        yield* insertRun(sql, "parent")
+        const ref = { stepKeyDigest: "a", attempt: 1 }
+        yield* append(sql, "parent", 0, "flows.engine.attempt-finished", { ...ref, attempt: 0 })
+        yield* append(sql, "parent", 1, "flows.engine.attempt-started", ref)
+        yield* append(sql, "parent", 2, "flows.engine.snapshot-identified", { ...ref, carried: true })
+        yield* append(sql, "parent", 3, "flows.engine.attempt-started", { ...ref, tier: "sealed" })
+        yield* append(sql, "parent", 4, "flows.engine.snapshot-identified", { ...ref, snapshotId: "known" })
+        yield* append(sql, "parent", 5, "flows.engine.attempt-finished", { ...ref, state: "failed" })
+        yield* sql`INSERT INTO flows_attempts
+          (run_id, step_key_digest, attempt, state, started_at_ms, finished_at_ms, heartbeat_at_ms,
+           checkpoint_json, error_json, outcome_json, meta_json)
+          VALUES ('parent', 'a', 1, 'failed', 3, 5, 5, '{}', '{}', '{}', '{"tier":"sealed","snapshotId":"later"}')`
+        const at = (runId: string) =>
+          sql`
+          SELECT state, started_at_ms, finished_at_ms, heartbeat_at_ms, checkpoint_json, error_json, outcome_json, meta_json
+          FROM flows_attempts WHERE run_id = ${runId}`
+        const original = yield* at("parent")
+        const before = yield* store.createFork("parent", frame(3))
+        const anchored = yield* store.createFork("parent", frame(4))
+        const after = yield* store.createFork("parent", frame(5))
+        expect(yield* at(before.runId)).toEqual([{
+          state: "running",
+          started_at_ms: 3,
+          finished_at_ms: null,
+          heartbeat_at_ms: null,
+          checkpoint_json: null,
+          error_json: null,
+          outcome_json: null,
+          meta_json: "{\"tier\":\"sealed\"}"
+        }])
+        expect(yield* at(anchored.runId)).toMatchObject([{
+          state: "running",
+          meta_json: "{\"tier\":\"sealed\",\"snapshotId\":\"known\"}"
+        }])
+        expect(yield* at(after.runId)).toEqual(original)
+        expect(yield* at("parent")).toEqual(original)
+      })
+    ))
+
+  it.effect("preserves both histories when a rewind reuses an archived sequence", () =>
+    run((store, sql) =>
+      Effect.gen(function*() {
+        yield* insertOwnedRun(sql, "parent")
+        yield* append(sql, "parent", 4, "first", {})
+        yield* store.archiveAndTruncate("parent", frame(3), [], owner)
+        yield* append(sql, "parent", 4, "second", {})
+        yield* store.recordSnapshot({ runId: "parent", frame: frame(4), changeId: "second" })
+        const result = yield* Effect.exit(store.archiveAndTruncate("parent", frame(3), [], owner))
+        expect(yield* sql`SELECT event_type FROM flows_time_travel_archive WHERE run_id = 'parent'`)
+          .toEqual([{ event_type: "first" }])
+        expect(yield* sql`SELECT event_type FROM flows_journal_events WHERE run_id = 'parent'`)
+          .toEqual([{ event_type: "second" }])
+        expect((yield* store.snapshotAt("parent", frame(4)))?.changeId).toBe("second")
+        expect(result._tag).toBe("Failure")
+      })
+    ))
+
+  it.effect("refuses a cycle that would truncate its own retained prefix", () =>
+    run((store, sql) =>
+      Effect.gen(function*() {
+        yield* insertOwnedRun(sql, "parent")
+        yield* append(sql, "parent", 0, "retained", {})
+        yield* sql`INSERT INTO flows_time_travel_edges VALUES
+          ('parent', 5, 'child', 'child', 1), ('child', 0, 'parent', 'continuation', 1)`
+        const result = yield* Effect.exit(store.archiveAndTruncate("parent", frame(3), [], owner))
+        expect(yield* sql`SELECT seq FROM flows_journal_events WHERE run_id = 'parent'`).toEqual([{ seq: 0 }])
+        expect(result._tag).toBe("Failure")
+      })
+    ))
+
+  it.effect("removes anchors with the discarded suffix and attached descendants only", () =>
+    run((store, sql) =>
+      Effect.gen(function*() {
+        yield* insertOwnedRun(sql, "parent")
+        yield* sql`INSERT INTO flows_time_travel_edges VALUES
+          ('parent', 5, 'attached', 'child', 1), ('parent', 5, 'detached', 'child', 0)`
+        yield* store.recordSnapshot({ runId: "parent", frame: frame(2), changeId: "early" })
+        for (const runId of ["parent", "attached", "detached"]) {
+          yield* store.recordSnapshot({ runId, frame: frame(5), changeId: "late" })
+        }
+        yield* store.archiveAndTruncate("parent", frame(3), [], owner)
+        expect((yield* store.snapshotAt("parent", frame(6)))?.changeId).toBe("early")
+        expect(yield* store.snapshotAt("attached", frame(6))).toBeUndefined()
+        expect((yield* store.snapshotAt("detached", frame(6)))?.changeId).toBe("late")
+      })
+    ))
 })

@@ -21,9 +21,9 @@ import * as Schema from "effect/Schema"
  * A point in one lineage's history: the journal sequence number `seq` within
  * lineage `lineageId`.
  *
- * `seq` counts journal records, so frame `n` means "after the first `n`
- * records were durable". Frame `0` is the state before the run wrote
- * anything, which makes it the only frame that is always addressable.
+ * The sequence is inclusive. Frame `0` includes a record at sequence zero
+ * if one exists. Inspection requires evidence of the requested lineage in
+ * the prefix, even when rewinding to the start would be allowed.
  *
  * @since 0.1.0
  * @category schemas
@@ -105,7 +105,7 @@ export const forkCreatedEventType = "flows.time-travel.fork-created"
  * forked from, and how much of that run's journal was copied.
  *
  * `forkJournalOffset` is the parent `seq` the fork was taken at, so the child's
- * own records begin at that offset — reading it back is how a forensic walk
+ * own records begin immediately after that offset — reading it back is how a forensic walk
  * maps a child sequence number onto the parent's timeline.
  *
  * @since 0.1.0

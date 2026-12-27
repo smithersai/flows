@@ -240,3 +240,40 @@ describe("truncation", () => {
       expect(store.state().edges).toEqual([fork.edge])
     }))
 })
+
+it.effect("removes archived anchors atomically while preserving the retained prefix and detached runs", () =>
+  Effect.gen(function*() {
+    const snapshots = records.map(({ runId, lineageId, seq, eventId }) => ({
+      runId,
+      frame: { lineageId, seq },
+      changeId: eventId
+    }))
+    const frame = { lineageId: "parent/root", seq: 0 }
+    const store = Memory.make({ records, edges, snapshots })
+    yield* store.archiveAndTruncate("parent", frame, [], owner)
+    expect(store.state().snapshots.map((snapshot) => snapshot.changeId)).toEqual(["parent-0", "detached-0"])
+    expect((yield* store.snapshotAt("parent", { ...frame, seq: 6 }))?.changeId).toBe("parent-0")
+    const failing = Memory.make({ records, edges, snapshots, failAt: "archiveAndTruncate:commit" })
+    yield* Effect.flip(failing.archiveAndTruncate("parent", frame, [], owner))
+    expect(failing.state().snapshots).toEqual(snapshots)
+  }))
+
+it.effect("refuses a cycle that would truncate its own retained prefix", () =>
+  Effect.gen(function*() {
+    const store = Memory.make({
+      records,
+      edges: [...edges, {
+        parentRunId: "child",
+        parentSeq: 0,
+        childRunId: "parent",
+        kind: "continuation",
+        attached: true
+      }]
+    })
+    const before = store.state()
+    const result = yield* Effect.exit(
+      store.archiveAndTruncate("parent", { lineageId: "parent/root", seq: 0 }, [], owner)
+    )
+    expect(store.state()).toEqual(before)
+    expect(result._tag).toBe("Failure")
+  }))
