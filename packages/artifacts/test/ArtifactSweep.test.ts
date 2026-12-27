@@ -264,6 +264,40 @@ describe("fenced removal", () => {
       expect(host.files.has(blobPath)).toBe(false)
     }))
 
+  it.effect("serializes a read with fenced deletion after the existence check", () =>
+    Effect.gen(function*() {
+      const host = memoryFs({ seed: { [blobPath]: artifact }, mtimes: { [blobPath]: 1_000 } })
+      const enteredRead = yield* Deferred.make<void>()
+      const releaseRead = yield* Deferred.make<void>()
+      const readFs = FileSystem.makeNoop({
+        ...host.fs,
+        readFile: (path) =>
+          path === blobPath
+            ? Deferred.succeed(enteredRead, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseRead)),
+              Effect.andThen(host.fs.readFile(path))
+            )
+            : host.fs.readFile(path)
+      })
+      const store = ArtifactStore.makeFileSystem(readFs, { durability: "best-effort" })
+      const sweep = ArtifactSweep.makeFileSystem(readFs)
+
+      const reading = yield* withCrypto(store.get(digest)).pipe(
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* Deferred.await(enteredRead)
+      const removing = yield* withCrypto(sweep.remove(digest, { ifUnmodifiedSinceMs: 1_000 })).pipe(
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* Effect.yieldNow
+      expect(removing.pollUnsafe()).toBeUndefined()
+
+      yield* Deferred.succeed(releaseRead, undefined)
+      expect(text(yield* Fiber.join(reading))).toBe(artifact)
+      expect(yield* Fiber.join(removing)).toBe(true)
+      expect(host.files.has(blobPath)).toBe(false)
+    }))
+
   it.effect("serializes a concurrent put with fenced deletion so the digest remains readable", () =>
     Effect.gen(function*() {
       const host = memoryFs({ seed: { [blobPath]: artifact }, mtimes: { [blobPath]: 1_000 } })

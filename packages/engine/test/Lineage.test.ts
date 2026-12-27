@@ -19,4 +19,18 @@ describe("FlowEngine.Lineage", () => {
     // the run writes stamps this into `meta.lineageId`.
     expect(FlowEngine.makeInstance(flow, "run-1").lineageId).toBe("run-1/root")
   })
+
+  it("preserves path composition when a node path is extended", () => {
+    const runId = "run-1"
+    const prefixes = [[], ["agent"], ["agent", "step-3"]]
+    const suffixes = [[], ["child"], ["child", "step-4"]]
+
+    for (const prefix of prefixes) {
+      for (const suffix of suffixes) {
+        expect(FlowEngine.Lineage.make(runId, [...prefix, ...suffix])).toBe(
+          FlowEngine.Lineage.make(runId, prefix) + (suffix.length === 0 ? "" : `/${suffix.join("/")}`)
+        )
+      }
+    }
+  })
 })

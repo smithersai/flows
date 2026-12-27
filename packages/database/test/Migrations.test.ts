@@ -324,11 +324,14 @@ describe("composed migrations", () => {
       expect(result).toEqual([[Number.MAX_SAFE_INTEGER, "boundary_initial"]])
     }))
 
-  for (const [label, idOffset, key] of [
-    ["unsafe offset", Number.MAX_SAFE_INTEGER + 1, "0000_initial"],
-    ["unsafe local id", 0, "9007199254740993_initial"],
-    ["unsafe sum", Number.MAX_SAFE_INTEGER, "0001_initial"]
-  ] as const) {
+  for (
+    const [label, idOffset, key] of [
+      ["unsafe offset", Number.MAX_SAFE_INTEGER + 1, "0000_initial"],
+      ["unsafe local id", 0, "9007199254740993_initial"],
+      ["infinite local id", 0, `${"9".repeat(400)}_initial`],
+      ["unsafe sum", Number.MAX_SAFE_INTEGER, "0001_initial"]
+    ] as const
+  ) {
     it.effect(`rejects an ${label} before applying any migration`, () =>
       Effect.gen(function*() {
         let applied = false

@@ -46,6 +46,17 @@ describe("Digest", () => {
       expect(Digest.digest(bytes)).toBe(injected)
     })))
 
+  it.effect("agrees with the injected service across raw-byte padding boundaries", () =>
+    platform(Effect.gen(function*() {
+      const decode = Schema.decodeUnknownEffect(Sha256)
+      for (let length = 0; length <= 130; length++) {
+        const bytes = new Uint8Array(length)
+        for (let index = 0; index < bytes.length; index++) bytes[index] = (index * 37 + length) % 256
+        const injected = yield* decode(bytes)
+        expect(Digest.digest(bytes), `byte length ${length}`).toBe(injected)
+      }
+    })))
+
   it.effect("agrees with @smthrs/canonical on RFC 8785 serialization", () =>
     platform(Effect.gen(function*() {
       const value = { b: 1, a: [1, 2, { z: null, y: "ü" }], c: { nested: true } }

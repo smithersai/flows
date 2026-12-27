@@ -1,5 +1,5 @@
 /**
- * In-process coordination for filesystem artifact publication and removal.
+ * In-process coordination for filesystem artifact reads, publication and removal.
  *
  * @since 0.1.0
  */
@@ -15,7 +15,7 @@ interface Entry {
 const locks = new WeakMap<FileSystem.FileSystem, Map<string, Entry>>()
 
 /**
- * Coordinates publication, freshening, and sweep deletion for one digest.
+ * Coordinates reads, publication, freshening, and sweep deletion for one digest.
  *
  * @category combinators
  * @since 0.1.0

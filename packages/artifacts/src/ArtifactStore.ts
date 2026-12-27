@@ -455,11 +455,19 @@ export const makeFileSystem = (fs: FileSystem.FileSystem, options: FileSystemOpt
       yield* Effect.annotateCurrentSpan({ digest })
       yield* validateDigest(digest)
       const blob = fanout(directory, digest)
-      const present = yield* fs.exists(blob.path).pipe(Effect.mapError(hostFailure))
-      if (!present) {
-        return yield* Effect.fail(new ArtifactMissing({ code: "artifact_missing", digest }))
-      }
-      const bytes = yield* fs.readFile(blob.path).pipe(Effect.mapError(hostFailure))
+      // Keep a sweep on this filesystem from deleting the blob between
+      // the probe and the read. Once copied, the bytes can be verified outside the lock.
+      const bytes = yield* ArtifactLocks.withDigest(
+        fs,
+        digest,
+        Effect.gen(function*() {
+          const present = yield* fs.exists(blob.path).pipe(Effect.mapError(hostFailure))
+          if (!present) {
+            return yield* Effect.fail(new ArtifactMissing({ code: "artifact_missing", digest }))
+          }
+          return yield* fs.readFile(blob.path).pipe(Effect.mapError(hostFailure))
+        })
+      )
       const measured = yield* measure(bytes)
       if (measured !== digest) {
         return yield* Effect.fail(
