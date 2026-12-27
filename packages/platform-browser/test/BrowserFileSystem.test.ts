@@ -61,6 +61,49 @@ describe("BrowserFileSystem error mapping", () => {
       }
     }))
 
+  it.effect("rejects invalid read counts before emitting data and closes the handle", () =>
+    Effect.gen(function*() {
+      for (const bytesRead of [-1, 0.5, 3, Number.NaN, Number.POSITIVE_INFINITY]) {
+        let closes = 0
+        const fileSystem = BrowserFileSystem.make({
+          ...throwingFs(new Error("unexpected operation")),
+          open: async () => ({
+            read: async () => ({ bytesRead }),
+            close: async () => {
+              closes++
+            }
+          })
+        })
+        const first = fileSystem.stream("/bounded", { bytesToRead: 2, chunkSize: 8 }).pipe(Stream.runHead)
+        const error = yield* Effect.flip(first)
+        expect(error.reason).toMatchObject({ method: "stream.read", pathOrDescriptor: "/bounded" })
+        expect(closes).toBe(1)
+      }
+    }))
+
+  it.effect("closes once without another read when the consumer takes one chunk", () =>
+    Effect.gen(function*() {
+      let reads = 0
+      let closes = 0
+      const fileSystem = BrowserFileSystem.make({
+        ...throwingFs(new Error("unexpected operation")),
+        open: async () => ({
+          read: async (buffer) => {
+            reads++
+            buffer[0] = 42
+            return { bytesRead: 1 }
+          },
+          close: async () => {
+            closes++
+          }
+        })
+      })
+      const chunks = yield* fileSystem.stream("/partial", { chunkSize: 3 }).pipe(Stream.take(1), Stream.runCollect)
+      expect(Array.from(chunks)).toEqual([Uint8Array.of(42)])
+      expect(reads).toBe(1)
+      expect(closes).toBe(1)
+    }))
+
   it.effect("stringifies a non-Error rejection value into the description", () =>
     Effect.gen(function*() {
       const fileSystem = BrowserFileSystem.make(throwingFs("plain string failure"))

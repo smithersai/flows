@@ -135,6 +135,23 @@ describe("barrel", () => {
     expect([...Flows.namespaces].sort()).toEqual(expected)
   })
 
+  it("binds each flat authoring export to its original value", () => {
+    for (const name of Object.keys(FlowPackage) as Array<keyof typeof FlowPackage>) {
+      expect(Flows[name], name).toBe(FlowPackage[name])
+    }
+  })
+
+  it.each(["canonical", ...namespacedEnginePackageNames])("binds %s to the matching package", async (directory) => {
+    const pkg = await import(/* @vite-ignore */ `@smthrs/${directory}`)
+    const name = namespaceName(directory)
+    const actual = Flows[name as keyof typeof Flows]
+    if (directory === "time-travel") {
+      expect(actual).toBe(pkg.TimeTravel)
+    } else {
+      expect(actual).toBe(pkg)
+    }
+  })
+
   it.each(expected.map((name) => ({ name })))("$name namespace is populated", ({ name }) => {
     const namespace = (Flows as Record<string, object>)[name]
     expect(namespace).toBeDefined()

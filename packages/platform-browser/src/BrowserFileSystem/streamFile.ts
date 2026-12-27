@@ -55,10 +55,16 @@ export const streamFile = (
             const size = Math.min(chunkSize, remaining)
             const buffer = new Uint8Array(size)
             return Effect.tryPromise({
-              try: () => handle.read(buffer, 0, size, position),
+              try: async () => {
+                const { bytesRead } = await handle.read(buffer, 0, size, position)
+                if (!Number.isInteger(bytesRead) || bytesRead < 0 || bytesRead > buffer.length) {
+                  throw new RangeError(`Invalid read count ${bytesRead} for a ${buffer.length}-byte buffer`)
+                }
+                return bytesRead
+              },
               catch: platformError("stream.read", path)
             }).pipe(
-              Effect.map(({ bytesRead }) =>
+              Effect.map((bytesRead) =>
                 bytesRead === 0
                   ? undefined
                   : [
