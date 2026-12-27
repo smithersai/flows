@@ -31,6 +31,10 @@
 
 ### Fixed
 
+- Continued discarded handoffs in memory with the original round budget.
+- Woke waiting parents across child handoffs and kept deferred completions that arrived during suspension.
+- Kept clock and deferred names distinct when execution IDs or names contain slashes.
+
 - Scoped sealed action keys to one run until the composition declares its
   complete layer and capability identity.
 

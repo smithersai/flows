@@ -54,24 +54,31 @@ namespace.
 
 ```ts
 import { FlowEngine } from "@smthrs/engine"
+import { FlowRuntime } from "@smthrs/flow"
 import { Effect } from "effect"
 
-// FlowEngine is the service the flow/action/deferred/clock/queue APIs
+// FlowRuntime is the service the flow/action/deferred/clock/queue APIs
 // talk to. layerMemory is the in-memory implementation;
 // @smthrs/engine-store provides the durable one. makeUnsafe builds a
-// FlowEngine from an Encoded implementation (the persistence boundary).
+// FlowRuntime from an Encoded implementation (the persistence boundary).
 const program = Effect.gen(function*() {
-  const engine = yield* FlowEngine
+  const engine = yield* FlowRuntime.FlowRuntime
   // register, execute, poll, interrupt, interruptUnsafe, resume,
   // actionExecute (ActionExecuteOptions), deferredResult,
   // deferredDone, scheduleClock
 }).pipe(Effect.provide(FlowEngine.layerMemory))
 
-// Per-execution state lives in FlowInstance (FlowInstance.initial builds
+// Per-execution state lives in FlowInstance (FlowEngine.makeInstance builds
 // one). Compensable actions need a SnapshotBoundary
-// (SnapshotBoundaryOptions) in context. Registering a flow that executes
-// itself transitively fails with FlowCycleDetected.
+// (SnapshotBoundaryOptions) in context. Executing a child flow that
+// would create a cycle fails with FlowCycleDetected.
 ```
+
+In memory, `discard: true` returns the original execution ID while the
+engine follows handoffs. Polling an individual round still reports that
+round’s result. A deferred that completes during suspension wakes the
+parked run, and a child that finishes or hands off wakes each waiting
+parent.
 
 ### FlowProxy / FlowProxyServer — derived transports
 

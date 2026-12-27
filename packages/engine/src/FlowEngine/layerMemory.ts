@@ -6,15 +6,19 @@
  * @since 4.0.0
  */
 import { Flow, FlowRuntime } from "@smthrs/flow"
+import * as Crypto from "effect/Crypto"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as FiberMap from "effect/FiberMap"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
+import type { Encoded } from "./Encoded.ts"
 import { makeInstance } from "./FlowInstance.ts"
 import { makeUnsafe } from "./make.ts"
+import * as Round from "./Round.ts"
 
 /**
  * Layer that provides an in-memory `FlowRuntime`.
@@ -52,7 +56,14 @@ export const layerMemory: Layer.Layer<FlowRuntime.FlowRuntime> = Layer.effect(Fl
 
     type ExecutionState = {
       readonly payload: object
-      readonly parent: string | undefined
+      readonly round: Round.Round
+      readonly discard: boolean
+      readonly roundService: Option.Option<Crypto.Crypto>
+      /** Only waits observed on the current drive can request its replay. */
+      readonly waitingChildren: Set<string>
+      readonly waitingDeferreds: Set<string>
+      next?: string
+      waking?: Fiber.Fiber<Flow.Result<unknown, unknown>>
       instance: FlowRuntime.FlowInstance["Service"]
       fiber: Fiber.Fiber<Flow.Result<unknown, unknown>> | undefined
       /**
@@ -67,45 +78,101 @@ export const layerMemory: Layer.Layer<FlowRuntime.FlowRuntime> = Layer.effect(Fl
 
     // Every child execution request records an edge, including a fan-in that
     // joins an existing execution. This mirrors the durable engine's edge
-    // table: keeping only ExecutionState.parent would miss second-parent
+    // table: keeping only the creator would miss second-parent
     // cycles and let the participants join one another forever.
     const parents = new Map<string, Set<string>>()
     const recordParent = (
       child: string,
       parent: string
-    ): Effect.Effect<void, FlowRuntime.FlowCycleDetected> =>
-      Effect.suspend(() => {
-        const pending: Array<readonly [string, ReadonlyArray<string>]> = [[parent, [parent]]]
-        const visited = new Set<string>()
-        while (pending.length > 0) {
-          const [current, path] = pending.shift()!
-          if (current === child) {
-            return Effect.fail(
-              new FlowRuntime.FlowCycleDetected({
-                code: "flow_cycle_detected",
-                path: [...path].reverse()
-              })
-            )
-          }
-          if (visited.has(current)) continue
-          visited.add(current)
-          for (const ancestor of parents.get(current) ?? []) {
-            pending.push([ancestor, [...path, ancestor]])
-          }
+    ): FlowRuntime.FlowCycleDetected | undefined => {
+      const pending: Array<readonly [string, ReadonlyArray<string>]> = [[parent, [parent]]]
+      const visited = new Set<string>()
+      while (pending.length > 0) {
+        const [current, path] = pending.shift()!
+        if (current === child) {
+          return new FlowRuntime.FlowCycleDetected({
+            code: "flow_cycle_detected",
+            path: [...path].reverse()
+          })
         }
-        const existing = parents.get(child)
-        if (existing === undefined) {
-          parents.set(child, new Set([parent]))
-        } else {
-          existing.add(parent)
+        if (visited.has(current)) continue
+        visited.add(current)
+        for (const ancestor of parents.get(current) ?? []) {
+          pending.push([ancestor, [...path, ancestor]])
         }
-        return Effect.void
-      })
+      }
+      const existing = parents.get(child)
+      if (existing === undefined) {
+        parents.set(child, new Set([parent]))
+      } else {
+        existing.add(parent)
+      }
+      return undefined
+    }
 
     type ActionState = {
       exit: Exit.Exit<Flow.Result<unknown, unknown>> | undefined
     }
     const actions = new Map<string, ActionState>()
+
+    // A completion can arrive after a wait read "missing" but before
+    // the round's finalizers have finished. Coalesce wakes on that fiber
+    // and re-drive only if the same fiber actually parked.
+    const wake = (id: string): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        const state = executions.get(id)
+        const watched = state?.fiber
+        if (!state || !watched || watched.pollUnsafe()) return resume(id)
+        if (state.waking === watched) return Effect.void
+        state.waking = watched
+        return Fiber.await(watched).pipe(
+          Effect.flatMap((exit) =>
+            state.fiber === watched && Exit.isSuccess(exit) && exit.value._tag === "Suspended"
+              ? resume(id)
+              : Effect.void
+          ),
+          Effect.forkIn(scope),
+          Effect.asVoid
+        )
+      })
+
+    const latest = (id: string): string => {
+      let state = executions.get(id)
+      while (state?.next !== undefined) {
+        const next = executions.get(state.next)
+        // Only follow consecutive rounds in this lineage, even when a
+        // caller has supplied an id already in use by another execution.
+        if (
+          !next || next.round.lineageId !== state.round.lineageId ||
+          next.round.ordinal !== state.round.ordinal + 1
+        ) break
+        id = state.next
+        state = next
+      }
+      return id
+    }
+
+    // A discarded execution has no caller to open its next round. Use the
+    // original lineage budget and the same driver, so a later join shares
+    // that round rather than re-running it.
+    const advance = (state: ExecutionState, handoff: Flow.Handoff) =>
+      Effect.gen(function*() {
+        const origin = executions.get(state.round.lineageId)!.instance.flow
+        const next = yield* Round.next(state.round, { flowName: origin._tag, maxRounds: origin.maxRounds })
+        const target = flows.get(handoff.flow)?.at(-1)?.flow
+        if (!target) return yield* Effect.die(new Error(`Flow ${handoff.flow} is not registered`))
+        const payload = yield* Schema.decodeUnknownEffect(Schema.toCodecJson(target.payloadSchema))(
+          handoff.payload
+        ) as Effect.Effect<object, Schema.SchemaError>
+        if (state.instance.interrupted) return yield* Effect.interrupt
+        yield* driver.execute(target, {
+          executionId: next.executionId,
+          payload,
+          round: { ...next.round, previousExecutionId: state.instance.executionId },
+          discard: true
+        })
+        state.next = next.executionId
+      }).pipe(Effect.orDie)
 
     // Untraced because resume recursively drives suspended executions.
     const resume = Effect.fnUntraced(function*(executionId: string): Effect.fn.Return<void> {
@@ -132,6 +199,9 @@ export const layerMemory: Layer.Layer<FlowRuntime.FlowRuntime> = Layer.effect(Fl
       const instance = makeInstance(state.instance.flow, state.instance.executionId)
       instance.interrupted = state.instance.interrupted
       state.instance = instance
+      state.waitingChildren.clear()
+      state.waitingDeferreds.clear()
+      delete state.waking
       state.fiber = yield* entry.execute(state.payload, state.instance.executionId).pipe(
         // Runs as the forked body fiber's first instruction: it hands
         // `interrupt` the fiber the body runs in, and it answers a
@@ -155,11 +225,27 @@ export const layerMemory: Layer.Layer<FlowRuntime.FlowRuntime> = Layer.effect(Fl
         Flow.intoResult,
         Effect.provideService(FlowRuntime.FlowInstance, instance),
         Effect.provideService(FlowRuntime.FlowRuntime, engine),
-        Effect.tap((result) => {
-          if (!state.parent || result._tag !== "Complete") {
-            return Effect.void
+        Effect.flatMap((result) => {
+          if (result._tag === "Handoff" && state.discard) {
+            // A deferred may be completed outside the caller's context.
+            // Retain only the service required by the existing round API.
+            const open = Option.isSome(state.roundService)
+              ? Effect.provideService(advance(state, result), Crypto.Crypto, state.roundService.value)
+              : Effect.die(new Error("Missing round identity service for a discarded handoff"))
+            return open.pipe(
+              Effect.as(result),
+              Effect.catchCause((cause) => Effect.succeed(new Flow.Complete({ exit: Exit.failCause(cause) })))
+            )
           }
-          return Effect.forkIn(resume(state.parent), scope)
+          return Effect.succeed(result)
+        }),
+        Effect.tap((result) => {
+          if (result._tag === "Suspended") return Effect.void
+          return Effect.forEach(
+            parents.get(executionId) ?? [],
+            (parent) => executions.get(parent)?.waitingChildren.has(executionId) ? wake(parent) : Effect.void,
+            { discard: true }
+          )
         }),
         Effect.forkIn(entry.scope)
       )
@@ -169,7 +255,7 @@ export const layerMemory: Layer.Layer<FlowRuntime.FlowRuntime> = Layer.effect(Fl
 
     const clocks = yield* FiberMap.make<string>()
 
-    const engine = makeUnsafe({
+    const driver: Encoded = {
       // Untraced because registration feeds back into the in-memory engine.
       register: Effect.fnUntraced(function*(flow, execute) {
         const registration: Registration = {
@@ -195,6 +281,13 @@ export const layerMemory: Layer.Layer<FlowRuntime.FlowRuntime> = Layer.effect(Fl
           return yield* Effect.orDie(Effect.fail(`Flow ${flow._tag} is not registered`))
         }
 
+        // The encoded contract passes the parent on the first round.
+        // A caller following a child's handoff still carries that parent
+        // in its context when it joins each subsequent round.
+        const parent = options.parent ?? (options.discard ?
+          undefined :
+          Option.getOrUndefined(yield* Effect.serviceOption(FlowRuntime.FlowInstance)))
+        const roundService = options.discard ? yield* Effect.serviceOption(Crypto.Crypto) : Option.none<Crypto.Crypto>()
         let state = executions.get(options.executionId)
         // An execution id names one run of ONE flow declaration. Joining
         // another declaration's fiber would answer that flow's result under
@@ -210,8 +303,17 @@ export const layerMemory: Layer.Layer<FlowRuntime.FlowRuntime> = Layer.effect(Fl
             )
           )
         }
-        if (options.parent !== undefined) {
-          yield* recordParent(options.executionId, options.parent.executionId)
+        if (
+          state && options.round?.previousExecutionId !== undefined &&
+          (state.round.lineageId !== options.round.lineageId || state.round.ordinal !== options.round.ordinal)
+        ) {
+          return yield* Effect.die(new Error(`execution ${options.executionId} already belongs to another round`))
+        }
+        if (parent !== undefined) {
+          // Do not yield between the identity check and installing the
+          // state. Two concurrent joiners must share the same round.
+          const cycle = recordParent(options.executionId, parent.executionId)
+          if (cycle) return yield* Effect.fail(cycle)
         }
         if (!state) {
           state = {
@@ -219,16 +321,30 @@ export const layerMemory: Layer.Layer<FlowRuntime.FlowRuntime> = Layer.effect(Fl
             instance: makeInstance(flow, options.executionId),
             fiber: undefined,
             bodyFiber: undefined,
-            parent: options.parent?.executionId
+            round: options.round ?? Round.initial(options.executionId),
+            discard: options.discard,
+            roundService,
+            waitingChildren: new Set(),
+            waitingDeferreds: new Set()
           }
           executions.set(options.executionId, state)
           yield* resume(options.executionId)
         }
         if (options.discard) return
-        return (yield* Fiber.join(state.fiber!)) as any
+        const joined = state.fiber!
+        const result = yield* Fiber.join(joined)
+        if (result._tag === "Suspended" && parent !== undefined) {
+          const id = parent.executionId
+          executions.get(id)?.waitingChildren.add(options.executionId)
+          // A re-drive may already have finished while this join was
+          // returning the previous suspension.
+          if (state.fiber !== joined) yield* wake(id)
+        }
+        return result as any
       }),
       // Untraced because interruption is coordinated from recursive execution.
       interrupt: Effect.fnUntraced(function*(_flow, executionId) {
+        executionId = latest(executionId)
         const state = executions.get(executionId)
         if (!state) return
         state.instance.interrupted = true
@@ -266,7 +382,7 @@ export const layerMemory: Layer.Layer<FlowRuntime.FlowRuntime> = Layer.effect(Fl
         yield* Fiber.interrupt(state.fiber!)
       }),
       resume(_flow, executionId) {
-        return resume(executionId)
+        return resume(latest(executionId))
       },
       // Untraced because action execution is a retry-loop hot path.
       actionExecute: Effect.fnUntraced(function*(options) {
@@ -336,15 +452,21 @@ export const layerMemory: Layer.Layer<FlowRuntime.FlowRuntime> = Layer.effect(Fl
       // Untraced because deferred polling is a flow scheduler hot path.
       deferredResult: Effect.fnUntraced(function*(deferred) {
         const instance = yield* FlowRuntime.FlowInstance
-        const id = `${instance.executionId}/${deferred.name}`
-        return Option.fromNullishOr(deferredResults.get(id))
+        const id = JSON.stringify([instance.executionId, deferred.name])
+        const exit = deferredResults.get(id)
+        if (exit === undefined) executions.get(instance.executionId)?.waitingDeferreds.add(id)
+        return Option.fromNullishOr(exit)
       }),
       deferredDone: (options) =>
         Effect.suspend(() => {
-          const id = `${options.executionId}/${options.deferredName}`
+          const id = JSON.stringify([options.executionId, options.deferredName])
           if (deferredResults.has(id)) return Effect.void
           deferredResults.set(id, options.exit)
-          return resume(options.executionId)
+          // Unrelated completions must not cause a live body to replay
+          // when it later parks for something else.
+          return executions.get(options.executionId)?.waitingDeferreds.has(id)
+            ? wake(options.executionId)
+            : resume(options.executionId)
         }),
       scheduleClock: (flow, options) =>
         engine.deferredDone(options.clock.deferred, {
@@ -354,11 +476,11 @@ export const layerMemory: Layer.Layer<FlowRuntime.FlowRuntime> = Layer.effect(Fl
           exit: Exit.void
         }).pipe(
           Effect.delay(options.clock.duration),
-          FiberMap.run(clocks, `${options.executionId}/${options.clock.name}`, { onlyIfMissing: true }),
+          FiberMap.run(clocks, JSON.stringify([options.executionId, options.clock.name]), { onlyIfMissing: true }),
           Effect.asVoid
         )
-    })
-
+    }
+    const engine = makeUnsafe(driver)
     return engine
   })
 )
