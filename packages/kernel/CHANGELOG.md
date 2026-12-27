@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Declared `@effect/vitest` as an optional peer alongside `vitest` for consumers of `@smthrs/kernel/test/contract`.
+
 ### Changed
 
 - **`HttpTransport` is gone; network access is Effect's own `HttpClient`**

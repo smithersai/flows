@@ -43,6 +43,10 @@ their deep imports are `@smthrs/capability/Capability` and
 The public `@smthrs/kernel/test/TestGrantStore` subpath exports `layerAllow`,
 `layerDeny(reason?)`, and `layerScripted(replies)`.
 
+To use `runHostContract` from `@smthrs/kernel/test/contract`, install
+`@effect/vitest@4.0.0-rc.108` and `vitest@4.1.9` as development dependencies.
+Both peers are optional for applications that use only the kernel runtime.
+
 ```ts
 import { Capability, GrantStore } from "@smthrs/kernel"
 import { Effect } from "effect"
