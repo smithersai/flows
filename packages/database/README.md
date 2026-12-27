@@ -19,11 +19,11 @@ The root is the driver-neutral contract and bundles for the browser. The drivers
 are Node-only — `node:sqlite` through `@effect/sql-sqlite-node` — so they live
 under explicit subpaths.
 
-| Import                               | Public exports                                                                                                                                                                                                                                                                                         |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Import                               | Public exports                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@smthrs/database`                   | The `DurableWriter` namespace contains the service tag and `Service` interface for transaction-scoped `write(effect)`. `DatabaseErrorCode`, `DatabaseError`, and `fromSqlError` normalize driver failures. `make` builds over a SQL client. `layer` reads the context's `SqlClient`. `makeNoop` and `layerNoop` provide an unsupported stub. |
-| `@smthrs/database/node/NodeDatabase` | **Node only.** `NodeDatabaseOptions` configures the SQLite connection; `layer(options)` provides Effect's `SqlClient`.                                                                                                                                                                                 |
-| `@smthrs/database/test/TestDatabase` | **Node only.** `layer` provides the production Node client and the writer over a fresh `:memory:` database.                                                                                                                                                                                            |
+| `@smthrs/database/node/NodeDatabase` | **Node only.** `NodeDatabaseOptions` configures the SQLite connection; `layer(options)` provides Effect's `SqlClient`.                                                                                                                                                                                                                       |
+| `@smthrs/database/test/TestDatabase` | **Node only.** `layer` provides the production Node client and the writer over a fresh `:memory:` database.                                                                                                                                                                                                                                  |
 
 Two more namespaces are exported at the root. [`DatabaseMetrics`](src/DatabaseMetrics.ts)
 exposes `writeRetries`. [`Migrations`](src/Migrations.ts) provides the migration
@@ -58,7 +58,12 @@ attempt. A SQLite I/O error alone does not. For example, the
 [writer test](test/DurableWriter.test.ts) checks that `SQLITE_IOERR_FSYNC`
 returns an `io` failure after a single attempt even with ten attempts allowed.
 Constraint violations, syntax errors and arbitrary application errors also
-stop the write.
+stop the write. A message such as `deadlock detected` in a typed application
+failure alone does not trigger a retry. A wrapped SQL failure still can.
+
+Use positive safe integers for `maxAttempts`, `baseDelayMs` and `maxDelayMs`.
+An invalid value for any of these options becomes 1, including fractional
+and infinite delays. Omit the option to use its default.
 
 ## Why `DurableWriter.write` instead of bare `sql.withTransaction`
 

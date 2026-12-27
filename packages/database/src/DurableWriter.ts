@@ -99,11 +99,6 @@ const causeCode = (cause: unknown): string | undefined => {
   return typeof code === "string" ? code : undefined
 }
 
-// Postgres reports a lost write race as a SQLSTATE rather than a lock error,
-// so it maps to the same stable `busy` category a SQLITE_BUSY does; a caller
-// that branches on the code sees one vocabulary across dialects (issue #78).
-const busyPostgresStates = new Set(["40001", "40P01", "55P03"])
-
 const hasCause = (cause: unknown, match: (code: string | undefined, message: string) => boolean): boolean => {
   const seen = new Set<unknown>()
   let current = cause
@@ -121,16 +116,6 @@ const hasCause = (cause: unknown, match: (code: string | undefined, message: str
 const hasIoCause = (cause: unknown): boolean =>
   hasCause(cause, (code, message) => code?.startsWith("SQLITE_IOERR") === true || message.includes("disk i/o error"))
 
-const hasBusyCause = (cause: unknown): boolean =>
-  hasCause(
-    cause,
-    (code, message) =>
-      (code !== undefined && busyPostgresStates.has(code)) ||
-      message.includes("cannot rollback - no transaction is active") ||
-      message.includes("could not serialize access") ||
-      message.includes("deadlock detected")
-  )
-
 /**
  * Converts an Effect SQL error into the package's stable error vocabulary.
  *
@@ -146,7 +131,7 @@ export const fromSqlError = (error: SqlError.SqlError): DatabaseError =>
       "constraint" :
       hasIoCause(error.reason.cause)
       ? "io"
-      : hasBusyCause(error.reason.cause)
+      : WriteRetry.isRetryableWriteError(error)
       ? "busy"
       : "unknown",
     cause: error

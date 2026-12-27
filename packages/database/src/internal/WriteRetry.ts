@@ -94,15 +94,17 @@ const isRetryableMessage = (message: string): boolean =>
 export const isRetryableWriteError = (error: unknown): boolean => {
   const seen = new Set<unknown>()
   let current = error
+  let insideSqlError = false
   while (typeof current === "object" && current !== null && !seen.has(current)) {
     seen.add(current)
     if (SqlError.isSqlError(current)) {
       if (current.reason._tag === "LockTimeoutError") return true
+      insideSqlError = true
       current = current.reason.cause
       continue
     }
     const message = "message" in current && typeof current.message === "string" ? current.message.toLowerCase() : ""
-    if (isRetryableCode(causeCode(current)) || isRetryableMessage(message)) {
+    if (isRetryableCode(causeCode(current)) || (insideSqlError && isRetryableMessage(message))) {
       return true
     }
     current = "cause" in current ? current.cause : undefined
@@ -110,13 +112,19 @@ export const isRetryableWriteError = (error: unknown): boolean => {
   return false
 }
 
-const retryableFromCause = <E>(cause: Cause.Cause<E>): E | undefined => {
+const retryableFromCause = <E>(cause: Cause.Cause<E>): E | SqlError.SqlError | undefined => {
   const failure = Result.getOrUndefined(Cause.findError(cause))
   if (isRetryableWriteError(failure)) {
     return failure
   }
   const defect = Result.getOrUndefined(Cause.findDefect(cause))
-  return isRetryableWriteError(defect) ? defect as E : undefined
+  if (defect === undefined) return undefined
+  // Drivers can die during rollback. Keep the SQL provenance on exhaustion
+  // so the writer can normalize the error without casting a defect to E.
+  const sqlError = SqlError.isSqlError(defect)
+    ? defect
+    : new SqlError.SqlError({ reason: new SqlError.UnknownError({ cause: defect }) })
+  return isRetryableWriteError(sqlError) ? sqlError : undefined
 }
 
 /**
@@ -130,7 +138,7 @@ const retryableFromCause = <E>(cause: Cause.Cause<E>): E | undefined => {
 export const withWriteRetry = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   options?: WriteRetryOptions | undefined
-): Effect.Effect<A, E, R> => {
+): Effect.Effect<A, E | SqlError.SqlError, R> => {
   const maxAttempts = boundedPositiveInteger(options?.maxAttempts, defaultMaxAttempts)
   const baseDelayMs = boundedPositiveInteger(options?.baseDelayMs, defaultBaseDelayMs)
   const maxDelayMs = boundedPositiveInteger(options?.maxDelayMs, defaultMaxDelayMs)
@@ -148,7 +156,7 @@ export const withWriteRetry = <A, E, R>(
     // the error instead.
     Schedule.tap(() => Metric.update(DatabaseMetrics.writeRetries, 1))
   )
-  const retryableEffect = Effect.catchCause(effect, (cause) => {
+  const retryableEffect = Effect.catchCause(effect, (cause): Effect.Effect<never, E | SqlError.SqlError> => {
     const retryable = retryableFromCause(cause)
     return retryable === undefined ? Effect.failCause(cause) : Effect.fail(retryable)
   })

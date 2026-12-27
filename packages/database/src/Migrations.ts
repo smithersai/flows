@@ -67,9 +67,10 @@ export interface MigrationSet {
 
 /**
  * The spacing between the migration id blocks packages reserve with
- * `MigrationSet.idOffset`. A package may ship this many migrations before it
- * would run into its neighbour, and {@link loader} fails loudly if one ever
- * does.
+ * `MigrationSet.idOffset`. On an existing database, a new id must also
+ * exceed the highest applied id across all packages. Once another package
+ * has applied id 1000, unused lower ids can no longer be added on upgrade.
+ * {@link loader} rejects collisions and skipped migrations.
  *
  * @category constants
  * @since 0.1.0

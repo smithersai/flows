@@ -129,6 +129,51 @@ describe("DurableWriter", () => {
     expect(DurableWriter.fromSqlError(unknownSqlError(cyclic))).toMatchObject({ code: "unknown" })
   })
 
+  it("reports busy for message-only and nested SQLite locks", () => {
+    for (
+      const cause of [
+        { code: 5, message: "database is locked" },
+        { cause: { code: "SQLITE_LOCKED_SHAREDCACHE" } }
+      ]
+    ) {
+      const error = unknownSqlError(cause)
+      expect(WriteRetry.isRetryableWriteError(error)).toBe(true)
+      expect(DurableWriter.fromSqlError(error).code).toBe("busy")
+    }
+  })
+
+  it.effect("does not replay an application failure mentioning a deadlock", () =>
+    Effect.gen(function*() {
+      const writer = DurableWriter.make(retrySql, { maxAttempts: 2, baseDelayMs: 1 })
+      const applicationError = new Error("Deadlock detected in workflow graph")
+      let attempts = 0
+      const fiber = yield* writer.write(Effect.suspend(() => {
+        attempts++
+        return Effect.fail(applicationError)
+      })).pipe(Effect.flip, Effect.forkChild({ startImmediately: true }))
+      yield* TestClock.adjust("1 second")
+      expect(yield* Fiber.join(fiber)).toBe(applicationError)
+      expect(attempts).toBe(1)
+    }))
+
+  it.effect("surfaces exhausted driver defects as busy and preserves unrelated defects", () =>
+    Effect.gen(function*() {
+      let attempts = 0
+      const writer = DurableWriter.make(retrySql, { maxAttempts: 2, baseDelayMs: 1 })
+      const fiber = yield* writer.write(Effect.suspend(() => {
+        attempts++
+        return Effect.die(new Error("cannot rollback - no transaction is active"))
+      })).pipe(Effect.flip, Effect.forkChild({ startImmediately: true }))
+      yield* TestClock.adjust("1 second")
+      const error = yield* Fiber.join(fiber)
+      expect(error).toBeInstanceOf(DurableWriter.DatabaseError)
+      expect(error.code).toBe("busy")
+      expect(attempts).toBe(2)
+      const other = new Error("unexpected")
+      const exit = yield* Effect.exit(DurableWriter.make(retrySql).write(Effect.die(other)))
+      expect(Exit.isFailure(exit) && Result.getOrUndefined(Cause.findDefect(exit.cause))).toBe(other)
+    }))
+
   it("recognizes only structured transient SQLite write failures", () => {
     expect(WriteRetry.isRetryableWriteError("database is busy")).toBe(false)
     expect(WriteRetry.isRetryableWriteError(unknownSqlError("plain failure"))).toBe(false)
