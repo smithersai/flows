@@ -75,6 +75,8 @@ const changedFields = (
   if (stable(previous.material.layers) !== stable(next.material.layers)) changed.push("layers")
   if (stable(previous.material.capabilities) !== stable(next.material.capabilities)) changed.push("capabilities")
   if (stable(previous.material.effects) !== stable(next.material.effects)) changed.push("effects")
+  if (stable(previous.material.placement) !== stable(next.material.placement)) changed.push("placement")
+  if (previous.material.nondeterministic !== next.material.nondeterministic) changed.push("nondeterministic")
   if (previous.material.version !== next.material.version) changed.push("version")
   const width = Math.max(previous.material.inputs.length, next.material.inputs.length)
   for (let index = 0; index < width; index++) {

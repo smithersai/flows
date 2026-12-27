@@ -203,17 +203,18 @@ export const make: Effect.Effect<Service, never, DurableWriter | SqlClient.SqlCl
           yield* insertNodes(plan.planId, appended, plan.nodes.length - appended.length)
           const advanced = yield* sql`
             UPDATE flows_plans SET digest = ${plan.digest}, generation = ${plan.generation}
-            WHERE plan_id = ${plan.planId}
+            WHERE plan_id = ${plan.planId} AND generation = ${plan.generation - 1}
+              AND flow = ${plan.flow} AND base_digest = ${plan.baseDigest}
           `.raw
-          // An elaboration grows a plan that was recorded. Without this the
-          // UPDATE matching nothing is silently fine while the node rows land
-          // anyway, leaving a generation of a plan that does not exist — and
-          // the append-only triggers guarantee those rows can never be
-          // removed. The whole write is one transaction, so refusing here
-          // takes them back with it.
+          // Only the newest generation is inserted. Require its immediate
+          // predecessor in this transaction or roll back those new rows.
           if ((yield* affectedRows(advanced)) === 0) {
             return yield* Effect.fail(
-              error("constraint", `plan ${plan.planId} was never recorded, so nothing can be appended to it`, undefined)
+              error(
+                "constraint",
+                `plan ${plan.planId} has no matching predecessor for generation ${plan.generation}`,
+                undefined
+              )
             )
           }
         })

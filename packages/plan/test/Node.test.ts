@@ -421,6 +421,25 @@ describe("internal/node call factories", () => {
     expect(() => nested.threshold.value++).toThrow(TypeError)
   })
 
+  it("retains the original operation and all capture layers when wrapped again", () => {
+    const make = (inner: number, outer: number) =>
+      Node.capture({ outer }, Node.capture({ inner }, (value: number) => value + inner))
+    const wrapped = make(2, 3)
+    expect(wrapped(5)).toBe(7)
+    expect(Node.functionIdentity(wrapped)).toEqual(Node.functionIdentity(make(2, 3)))
+    expect(Node.functionIdentity(wrapped)).not.toEqual(Node.functionIdentity(make(4, 3)))
+    expect(Node.functionIdentity(wrapped)).not.toEqual(Node.functionIdentity(make(2, 4)))
+    const other = Node.capture({ outer: 3 }, Node.capture({ inner: 2 }, (value: number) => value - 2))
+    expect(Node.functionIdentity(wrapped)).not.toEqual(Node.functionIdentity(other))
+  })
+
+  it("refuses built-in values whose state would disappear from a node payload", () => {
+    for (const value of [new Date(0), new Map([["a", 1]]), new Set([1])]) {
+      expect(() => Node.succeed(value)).toThrow(TypeError)
+      expect(() => Node.actionCall({}, "example/save", { data: [value] })).toThrow(TypeError)
+    }
+  })
+
   it("canonicalizes capture records without erasing observable values", () => {
     const operation = (value: number) => value
     expect(Node.functionIdentity(Node.capture({ a: 1, b: 2 }, operation))).toEqual(

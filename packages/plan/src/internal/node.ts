@@ -318,8 +318,12 @@ export const capture = <Args extends ReadonlyArray<unknown>, A>(
   captures: Readonly<Record<string, unknown>>,
   operation: (...args: Args) => A
 ): (...args: Args) => A => {
-  const source = Function.prototype.toString.call(operation)
+  // A captured operation is a generic forwarding wrapper. Its original
+  // source and declared values still describe the operation being called.
+  const inner = (operation as CapturedFunction)[CapturedTypeId]
+  const source = inner?.source ?? Function.prototype.toString.call(operation)
   const canonical = canonicalCapture(captures, "$", new WeakSet())
+  const layers = inner === undefined ? canonical : `["nested",${inner.captures},${canonical}]`
   freezeCapture(captures, new WeakSet())
   const wrapped = function(this: unknown, ...args: ReadonlyArray<unknown>): unknown {
     return Reflect.apply(operation, this, args)
@@ -327,7 +331,7 @@ export const capture = <Args extends ReadonlyArray<unknown>, A>(
   Object.defineProperty(wrapped, CapturedTypeId, {
     configurable: false,
     enumerable: false,
-    value: { source, captures: canonical } satisfies CapturedMetadata,
+    value: { source, captures: layers } satisfies CapturedMetadata,
     writable: false
   })
   return wrapped as (...args: Args) => A
@@ -410,6 +414,9 @@ export const value = (input: unknown, seen: WeakMap<object, unknown> = new WeakM
     if (current === null || typeof current !== "object") {
       place(current)
       return
+    }
+    if (current instanceof Date || current instanceof Map || current instanceof Set) {
+      throw new TypeError("Node payloads cannot represent Date, Map or Set values. Convert them to plain data first.")
     }
     const previous = seen.get(current)
     if (previous !== undefined) {

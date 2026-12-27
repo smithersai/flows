@@ -77,6 +77,25 @@ describe("PlanStore", () => {
       expect(Option.getOrThrow(read)).toEqual(grown)
     }))
 
+  it.effect("refuses skipped generations and permits the same nodes in sequence", () =>
+    Effect.gen(function*() {
+      const base = yield* withCrypto(samplePlan())
+      const first = yield* withCrypto(Plan.append(base, [draft("first")]))
+      const second = yield* withCrypto(Plan.append(first, [draft("second")]))
+      yield* withStore((store) =>
+        Effect.gen(function*() {
+          yield* store.record(base, 1)
+          for (const invalid of [second, { ...first, flow: "example/Other" }, { ...first, baseDigest: first.digest }]) {
+            expect(yield* Effect.flip(store.append(invalid))).toMatchObject({ code: "constraint" })
+          }
+          expect(Option.getOrThrow(yield* store.get(base.planId))).toEqual(base)
+          yield* store.append(first)
+          yield* store.append(second)
+          expect(Option.getOrThrow(yield* store.get(base.planId))).toEqual(second)
+        })
+      )
+    }))
+
   it.effect("returns none for a plan that was never recorded", () =>
     Effect.gen(function*() {
       expect(yield* withStore((store) => store.get("absent"))).toEqual(Option.none())

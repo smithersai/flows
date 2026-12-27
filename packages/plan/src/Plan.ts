@@ -333,44 +333,21 @@ const topological = (drafts: ReadonlyArray<NodeDraft>, known: ReadonlySet<string
   return { ok: true, drafts: ordered }
 }
 
-/**
- * Transitive dependency closure, computed in plan order. Every node's
- * dependencies precede it, so one pass suffices.
- *
- * @private
- */
-const reachable = (nodes: ReadonlyArray<PlanNode>): Map<string, Set<string>> => {
-  const closure = new Map<string, Set<string>>()
-  for (const node of nodes) {
-    const set = new Set<string>()
-    for (const dependency of node.dependsOn) {
-      set.add(dependency)
-      /* v8 ignore next -- plan order guarantees a dependency was closed before its dependent, so the fallback is unreachable for any graph `topological` accepted */
-      for (const transitive of closure.get(dependency) ?? []) set.add(transitive)
-    }
-    closure.set(node.id, set)
+/** Follow the recorded edges, which may point forward after an earlier generation. */
+const reachable = (edges: ReadonlyMap<string, ReadonlySet<string>>, id: string): Set<string> => {
+  const seen = new Set(edges.get(id))
+  // Iteration also visits newly added members, once each.
+  for (const dependency of seen) {
+    for (const next of edges.get(dependency)!) seen.add(next)
   }
-  return closure
+  return seen
 }
 
 /**
- * Two passes over the graph.
- *
- * The first detects write overlaps and annotates the conflicting pair, adding
- * the ordering edge a `serialize` verdict implies. Nodes already ordered by a
- * dependency path are not conflicts.
- *
- * The second adds reader-after-writer edges: a node that reads a path another
- * node writes is ordered behind its producer. That pair is not a conflict —
- * nothing needs annotating and no strategy applies — it is a missing edge, so
- * only `dependsOn` grows.
- *
- * Nodes are visited in plan order, so a `serialize` edge always points from
- * the earlier declaration to the later one and can never close a cycle. Nodes
- * in `frozen` were recorded by an earlier generation: append-only means their
- * rows are never rewritten, so a pair discovered during elaboration is
- * annotated on the NEW node only — which is also the node the ordering edge
- * lands on, and the annotation names the other side either way.
+ * Classify conflicts against declared and recorded dependencies, including
+ * forward edges from earlier generations. Then order readers behind their
+ * producers before breaking any remaining serialization ties by plan order.
+ * A frozen node never gains an edge or changes its annotations.
  *
  * @private
  */
@@ -379,17 +356,27 @@ const annotate = (
   frozen: ReadonlySet<string>
 ): Effect.Effect<ReadonlyArray<PlanNode>, PlanError> =>
   Effect.gen(function*() {
-    const closure = reachable(nodes)
     const conflicts = new Map<string, Array<ConflictAnnotation>>()
-    const ordering = new Map<string, Array<string>>()
+    const serialized = new Map<string, Set<string>>()
+    const edges = new Map(nodes.map((node) => [node.id, new Set(node.dependsOn)]))
+    const dependents = new Map(nodes.map((node) => [node.id, new Set<string>()]))
+    for (const node of nodes) {
+      for (const dependency of node.dependsOn) dependents.get(dependency)!.add(node.id)
+    }
+    const orderAfter = (later: string, earlier: string) => {
+      edges.get(later)!.add(earlier)
+      dependents.get(earlier)!.add(later)
+    }
+
     for (let index = 0; index < nodes.length; index++) {
       const later = nodes[index]!
       if (frozen.has(later.id)) continue
+      const ordered = reachable(edges, later.id)
       for (let before = 0; before < index; before++) {
         const earlier = nodes[before]!
         const paths = overlap(earlier.effects, later.effects)
         if (paths.length === 0) continue
-        if (closure.get(later.id)!.has(earlier.id)) continue
+        if (ordered.has(earlier.id)) continue
         const strategy = pairStrategy(earlier.strategy, later.strategy)
         const runtime = pairRuntime(earlier.runtime, later.runtime)
         if (strategy === "fail") {
@@ -406,68 +393,44 @@ const annotate = (
         }
         conflicts.set(later.id, [...conflicts.get(later.id) ?? [], annotation(earlier.id)])
         if (strategy === "serialize") {
-          ordering.set(later.id, [...ordering.get(later.id) ?? [], earlier.id])
-          closure.get(later.id)!.add(earlier.id)
+          const dependencies = serialized.get(later.id) ?? new Set<string>()
+          dependencies.add(earlier.id)
+          serialized.set(later.id, dependencies)
         }
       }
     }
-    // Reader-after-writer. A node that READS a path another node WRITES was
-    // ordered by nothing: the pass above compares write sets against write
-    // sets, so reader and writer could be admitted in the same wavefront
-    // round. The reader then measures pre-producer bytes and — because the
-    // dispatch key honestly folds the digest it measured — caches that wrong
-    // execution as a legitimate one. `PlanScheduler.measure` already assumes
-    // "their producer has settled"; this pass is what makes the assumption
-    // true.
-    //
-    // Ordering only, exactly like a `serialize` edge: it enters `dependsOn`
-    // and never key material, because the reader computes the same result
-    // either way and its content dependence is already keyed by the hermetic
-    // boundary digests measured at dispatch.
-    const edges = new Map(
-      nodes.map((node) => [node.id, new Set([...node.dependsOn, ...ordering.get(node.id) ?? []])])
-    )
-    const reaches = (from: string, to: string): boolean => {
-      const seen = new Set<string>()
-      const stack = [from]
-      while (stack.length > 0) {
-        const current = stack.pop()!
-        if (current === to) return true
-        if (seen.has(current)) continue
-        seen.add(current)
-        /* v8 ignore next -- every id in an edge set names a node of this plan, so the fallback is unreachable */
-        for (const next of edges.get(current) ?? []) stack.push(next)
-      }
-      return false
-    }
+    // Reader-after-writer edges are ordering only. The scheduler measures
+    // input bytes at dispatch, after their producers have settled.
     for (const reader of nodes) {
-      // Append-only: a frozen node's row is never rewritten, so the edge lands
-      // on the new node only — the same rule the conflict pass follows.
-      if (frozen.has(reader.id)) continue
+      if (frozen.has(reader.id) || reader.effects.reads.length === 0) continue
+      // Adding prerequisites to this reader cannot change who depends on it.
+      const after = reachable(dependents, reader.id)
+      const before = reachable(edges, reader.id)
       for (const writer of nodes) {
         if (writer.id === reader.id) continue
         if (!readsWhatItWrites(reader.effects, writer.effects)) continue
-        // Already ordered, by a material edge, a serialize edge, or a path
-        // through either.
-        if (reaches(reader.id, writer.id)) continue
-        // The graph already orders the writer AFTER the reader. A declared
-        // dependency outranks an inferred ordering and the writer-first edge
-        // would close a cycle, so the pair is left as declared. Checking
-        // reachability rather than relying on plan order is the deviation the
-        // vault note records: plan order alone only justifies edges that point
-        // backwards, and writer-first points either way.
-        if (reaches(writer.id, reader.id)) continue
-        ordering.set(reader.id, [...ordering.get(reader.id) ?? [], writer.id])
-        edges.get(reader.id)!.add(writer.id)
+        // If both writers read each other's output there is no single
+        // producer. Preserve plan order for that serialization tie.
+        if (serialized.get(writer.id)?.has(reader.id) && readsWhatItWrites(writer.effects, reader.effects)) continue
+        // Respect existing dependencies in either direction. The reverse
+        // check also prevents cycles through several inferred edges.
+        if (before.has(writer.id) || after.has(writer.id)) continue
+        orderAfter(reader.id, writer.id)
+        for (const id of reachable(edges, writer.id)) before.add(id)
+      }
+    }
+    for (const [later, earlier] of serialized) {
+      const after = reachable(dependents, later)
+      for (const writer of earlier) {
+        if (!after.has(writer)) orderAfter(later, writer)
       }
     }
     return nodes.map((node) => {
       if (frozen.has(node.id)) return node
-      const added = ordering.get(node.id) ?? []
       return {
         ...node,
         conflicts: conflicts.get(node.id) ?? [],
-        dependsOn: added.length === 0 ? node.dependsOn : [...node.dependsOn, ...added]
+        dependsOn: [...edges.get(node.id)!]
       }
     })
   })

@@ -91,6 +91,11 @@ be able to take either.
 A node's declared `effects` carry read and write _paths_, never digests —
 measuring them is the scheduler's run-time job.
 
+`Node.capture` keeps the original operation and every declared capture when
+wrappers are nested. For constants and call payloads, convert `Date`, `Map`,
+and `Set` values to plain data before building a node. These values raise a
+`TypeError` because cloning their enumerable properties loses their contents.
+
 **Invalidation is re-keying.** A node's key is a function of what it consumes,
 so an edited declaration re-keys that node and its dependent cone and nothing
 else. There is deliberately **no reverse-dependency index and no invalidating
@@ -101,17 +106,19 @@ regression, not an optimisation.
 the next generation. Recorded nodes keep their id, key, edges, and generation
 byte for byte, and the SQL raises rather than letting a caller update or delete
 one. Re-ordering after a reconciliation happens by re-keying _future_ steps.
-Growth implies something to grow: appending to a plan that was never recorded
-is a `constraint` refusal, because the alternative is node rows for a plan that
-does not exist and that the append-only triggers then forbid removing.
+Store each generation in sequence. Appending to a missing plan, skipping a
+generation or changing the flow or base digest returns a `constraint` error
+and rolls back the new rows.
 
 ## Conflict annotations
 
 Declared write sets make overlap detectable at plan time. `compile` annotates
 both members of every overlapping pair that no dependency path already orders:
 
-- `serialize` — the default; the later writer gains an ordering edge. The edge
-  is **not** key material, so a serialized node keeps its cache hit.
+- `serialize` — by default the later writer waits for the earlier one. If the
+  earlier writer reads the later writer's output, the producer goes first.
+  Writers that both read each other's output retain declaration order unless
+  a dependency already orders them. Ordering edges preserve cache hits.
 - `lane` — both writers get lane annotations when either asks for one; no
   ordering edge, because the lanes run concurrently and merge back.
 - `fail` — the compile fails, for flows that promise disjointness.
