@@ -1,9 +1,9 @@
 /**
  * Node-only production composition for the durable flows runtime.
  *
- * This module is deliberately a subpath export. Importing it opens a
- * `node:sqlite` database through `@smthrs/database/node/NodeDatabase`, so
- * the browser-safe `@smthrs/flows` root must not re-export it.
+ * This subpath imports the Node SQLite driver, so the browser-safe
+ * `@smthrs/flows` root must not re-export it. Importing the module does
+ * not open a database. Building the storage layer opens the database.
  *
  * Construction is ordered by layer dependencies: the SQLite parent directory
  * is created before the database opens, migrations finish before any store is

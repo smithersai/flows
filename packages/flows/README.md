@@ -63,7 +63,9 @@ is chosen by the program that runs, not by the library it depends on.
 
 Run `pnpm run browser` at the workspace root to check that the barrel and
 its browser dependencies bundle. Import [`NodeRuntime`](src/NodeRuntime.ts)
-only in Node applications.
+only in Node applications. Importing the subpath loads the SQLite driver.
+Building the storage layer creates the parent directory and opens the
+database. Closing the scope releases the connection.
 
 Bundling is a weaker claim than running. The durable composition still needs a
 SQL client behind the `DurableWriter` contract, and the only ones shipped here

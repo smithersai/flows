@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Clarified when the Node runtime opens SQLite and why the barrel tests
+  recognize the tooling group while requiring it to be empty.
+
 ### Removed
 
 - Dropped the `Host` and `PlatformBrowser` namespaces. `@smthrs/host` was
