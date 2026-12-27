@@ -174,7 +174,7 @@ const makeDeclared = <
         success: successSchema,
         error: errorSchema,
         annotations,
-        body: (payload) => Node.actionCall<Success["Type"], Error["Type"]>(self, tag, payload)
+        body: (payload: PayloadSchema["Type"]) => Node.actionCall<Success["Type"], Error["Type"]>(self, tag, payload)
       }) as unknown as Flow.Flow<Tag, PayloadSchema, Success, Error>
       const action = (payload: PayloadSchema["Type"]) =>
         makeInline({
@@ -379,8 +379,6 @@ const makeExecute = Effect.fnUntraced(function*<
   // narrowing is written as "not complete" so the third result variant needs
   // no unreachable arm of its own.
   if (result._tag !== "Complete") {
-    // eslint-disable-next-line no-console
-    (globalThis as any).__dbg?.("Action.makeExecute suspending " + action.name)
     yield* Effect.annotateCurrentSpan({ outcome: "suspended" })
     return yield* Flow.suspend(instance)
   }

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Honored numeric and bigint zero thresholds for durable sleeps. Zero durations still return immediately.
+- Rejected `NaN` sleep durations and deadlines with `SleepRequestInvalid` before recording a timer wait.
+- Removed leftover debug callbacks that could turn action, clock and deferred suspensions into failures.
+- Fixed the payload type of the internal action registration so source and consumer type checks agree.
+
 ### Breaking Changes
 
 - `Flow.make` now requires `body`. A flow with nothing to plan is a category

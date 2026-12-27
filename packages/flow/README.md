@@ -130,6 +130,16 @@ The root exports these namespaces, also available from matching
 | `FlowRuntime`     | The execution contract this package declares: the `FlowRuntime` service, the per-execution `FlowInstance` service, `annotateWaiting` and `WaitingAnnotation`, and the `FlowCycleDetected` failure `execute` can return.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `StepIdentity`    | `allocationScope` and `invocationKey`, the one canonical derivation of ordinal step identity.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
+The root also exports four namespaces for planning and running flow bodies.
+
+- `Graph` builds a plan with `build` and exposes `nodes`, `edges`, `drafts`, and `diagnostics`.
+- `Interpreter` runs a body with `interpret` and registers a flow with `layer`.
+- `Sleep` provides a timer `action`, its `tag` and implementation `layer`, and `SleepRequestInvalid`.
+- `WaitFor` provides a wait-point `action`, its `tag`, `deferred`, implementation `layer`, and `WaitForRequestInvalid`.
+
+`DurableDeferred.TokenInvalid` reports a completion token that cannot be decoded.
+`RetryPolicy.RetryPolicyExpired` reports an expired retry window.
+
 ## Source layout
 
 ### Flow source layout
@@ -271,6 +281,8 @@ import { DurableClock } from "@smthrs/flow"
 
 // Short sleeps run in memory; anything past inMemoryThreshold (default
 // 60s) schedules a durable clock and suspends the flow.
+// Use inMemoryThreshold: 0 to schedule every positive duration.
+// A zero duration always returns immediately.
 const wait = DurableClock.sleep({
   name: "cooldown",
   duration: "2 days",

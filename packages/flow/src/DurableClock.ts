@@ -68,7 +68,7 @@ export const sleep: (
     readonly duration: Duration.Input
     /**
      * If the duration is less than or equal to this threshold, the clock will
-     * be executed in memory.
+     * be executed in memory. Set this to zero to schedule every positive sleep.
      *
      * @default 60 seconds
      */
@@ -90,7 +90,7 @@ export const sleep: (
       return
     }
 
-    const inMemoryThreshold = options.inMemoryThreshold
+    const inMemoryThreshold = options.inMemoryThreshold !== undefined
       ? Duration.fromInputUnsafe(options.inMemoryThreshold)
       : defaultInMemoryThreshold
 
@@ -105,12 +105,10 @@ export const sleep: (
     const engine = yield* FlowRuntime
     const instance = yield* FlowInstance
     const clock = make(options)
-    ;(globalThis as any).__dbg?.("clock.sleep arming " + clock.name)
     yield* engine.scheduleClock(instance.flow, {
       executionId: instance.executionId,
       clock
     })
-    ;(globalThis as any).__dbg?.("clock.sleep armed " + clock.name)
     return yield* DurableDeferred.await(clock.deferred)
   })
 

@@ -344,6 +344,24 @@ describe("Sleep refusals", () => {
       expect(instance.suspended).toBe(false)
     }))
 
+  it.effect("refuses a non-numeric deadline before declaring a timer", () =>
+    Effect.gen(function*() {
+      for (const payload of [{ millis: Number.NaN }, { until: Number.NaN }]) {
+        const instance = makeInstance(Host, "invalid-date")
+        const exit = yield* withCrypto(
+          Effect.exit(Interpreter.interpret(Sleep.action.call(payload))).pipe(
+            Effect.provideService(FlowRuntime.FlowInstance, instance),
+            Effect.provide(wired())
+          )
+        )
+        expect(Exit.isFailure(exit) && exit.cause.reasons[0]).toMatchObject({
+          error: { _tag: "@smthrs/flow/SleepRequestInvalid", code: "missing_deadline" }
+        })
+        expect(instance.waiting).toBeUndefined()
+        expect(instance.suspended).toBe(false)
+      }
+    }))
+
   it.effect("refuses a payload that names no deadline", () =>
     Effect.gen(function*() {
       expect(yield* refusal(Sleep.action.call({}))).toMatchObject({

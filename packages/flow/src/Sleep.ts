@@ -40,7 +40,7 @@ import { annotateWaiting } from "./FlowRuntime/WaitingAnnotation.ts"
  * A sleep whose payload does not name exactly one deadline.
  *
  * A payload carries a relative `millis` or an absolute `until`, and naming
- * both, or neither, leaves no deadline to arm a clock with. It is a typed
+ * both, neither, or a NaN value leaves no usable deadline. It is a typed
  * failure rather than a defect because the payload of a driven node is
  * assembled from plan values, so an author's mistake is recoverable through
  * `Node.catch` like any other declared failure.
@@ -125,6 +125,16 @@ const deadlineOf = (
         code: "ambiguous_deadline",
         message: `${tag} was called with both "millis" and "until". A sleep names one deadline: ` +
           "a relative duration, or an absolute epoch time."
+      })
+    )
+  }
+  if (Number.isNaN(payload.millis) || Number.isNaN(payload.until)) {
+    return Effect.fail(
+      new SleepRequestInvalid({
+        code: "missing_deadline",
+        message: `${tag} received NaN for "${
+          payload.millis === undefined ? "until" : "millis"
+        }". A sleep needs a numeric deadline.`
       })
     )
   }

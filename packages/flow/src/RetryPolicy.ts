@@ -32,7 +32,9 @@ import * as Schema from "effect/Schema"
  *
  * The delay before attempt `n + 1` is
  * `min(initialMs * factor^(n - 1), maxMs)`, where `n` is the attempt that
- * just failed. `maxAttempts` bounds the total number of attempts;
+ * just failed. A computed delay below `initialMs` ends the sequence before
+ * jitter is applied. For example, a factor of 0.5 allows at most one retry.
+ * `maxAttempts` bounds the total number of attempts.
  * `expirationMs` bounds the total wall-clock retry duration
  * (schedule-to-close, mirroring Temporal's `expirationInterval`);
  * `jitterRatio` spreads the final portion of each delay uniformly;
