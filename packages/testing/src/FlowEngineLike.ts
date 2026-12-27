@@ -321,6 +321,13 @@ export const make = (): Effect.Effect<
           : Effect.succeed(meta)
       })
 
+    // A completed suspension can subsequently be interrupted without
+    // another execution fiber running to settle a new attempt.
+    const currentResult = (result: ExecutionResult): ExecutionResult =>
+      result.status === "suspended" && interrupted.has(result.executionId)
+        ? { executionId: result.executionId, status: "aborted" }
+        : result
+
     const awaitResult = (executionId: string): Effect.Effect<ExecutionResult, EngineUnavailableError> =>
       Effect.gen(function*() {
         const meta = yield* requireMeta(executionId)
@@ -343,7 +350,7 @@ export const make = (): Effect.Effect<
             const polled = yield* Effect.exit(engine.poll(meta.flow, executionId))
             // An interrupted execution leaves `poll` with nothing to decode;
             // the attempt classification already recorded the abort.
-            if (Exit.isFailure(polled) || Option.isSome(polled.value)) return settled
+            if (Exit.isFailure(polled) || Option.isSome(polled.value)) return currentResult(settled)
             yield* Effect.yieldNow
             return yield* confirm()
           })
@@ -357,6 +364,9 @@ export const make = (): Effect.Effect<
         const joinedId = options.idempotencyKey === undefined
           ? undefined
           : idempotencyIndex.get(options.idempotencyKey)
+        if (joinedId === undefined && options.executionId === undefined) {
+          while (executions.has(`engine-${nextExecutionId}`)) nextExecutionId++
+        }
         const executionId = joinedId ?? options.executionId ?? `engine-${nextExecutionId++}`
         if (options.idempotencyKey !== undefined) {
           idempotencyIndex.set(options.idempotencyKey, executionId)
@@ -396,7 +406,7 @@ export const make = (): Effect.Effect<
         // has torn the execution fiber down.
         const deferred = settlements.get(executionId)
         if (deferred !== undefined && Deferred.isDoneUnsafe(deferred)) {
-          return yield* Deferred.await(deferred)
+          return currentResult(yield* Deferred.await(deferred))
         }
         const polled = yield* Effect.exit(engine.poll(meta.flow, executionId))
         if (Exit.isFailure(polled)) {

@@ -88,6 +88,41 @@ describe("ScoreGate.suite", () => {
     value
   })
 
+  it("continues after a case runner throws before returning an effect", async () => {
+    const report = await Effect.runPromise(
+      ScoreGate.suite({
+        cases,
+        run: ({ name }) => {
+          if (name === "first") throw new Error("no judge")
+          return Effect.succeed([sampleFor(name, 1)])
+        }
+      })
+    )
+    expect(report.cases.map((item) => item.verdict._tag)).toEqual(["Inconclusive", "Scored"])
+    expect(report.samples).toEqual([sampleFor("second", 1)])
+    expect(ScoreGate.ciGrade(report).exitCode).toBe(5)
+  })
+
+  it("retains an inconclusive judge result even without gates", async () => {
+    const sample = { ...sampleFor("second", 1), kind: "inconclusive" as const, reason: "no judge" }
+    const report = await Effect.runPromise(
+      ScoreGate.suite({ cases: [{ name: "second", input: "b" }], run: () => Effect.succeed([sample]) })
+    )
+    expect(report.cases[0]?.verdict).toEqual({ _tag: "Inconclusive", reasons: ["no judge"] })
+    expect(report.samples).toEqual([sample])
+    expect(ScoreGate.ciGrade(report).exitCode).toBe(5)
+  })
+
+  it("checks each case against its own minimum even when names repeat", async () => {
+    const repeated = [{ name: "x", input: 0.6, minScore: 0.9 }, { name: "x", input: 0.6, minScore: 0.5 }]
+    const run = ({ name, input }: ScoreGate.SuiteCase<number>) => Effect.succeed([sampleFor(name, input)])
+    await expectFailure(ScoreGate.suite({ cases: repeated, run }), "case_below_threshold", 0.9, 0.6)
+    const report = await Effect.runPromise(
+      ScoreGate.suite({ cases: [{ name: "x", input: 1, minScore: 0.9 }, ...repeated.slice(1)], run })
+    )
+    expect(report.verdict._tag).toBe("Passed")
+  })
+
   it("runs every case, applies gates, and passes", async () => {
     const report = await Effect.runPromise(
       ScoreGate.suite({

@@ -16,6 +16,14 @@
 
 ### Fixed
 
+- Keep generated execution IDs distinct from explicit ones and respect interrupts after suspension.
+- Match unordered recorded requests by model as well as request shape.
+
+- Isolate race results from unrelated steps during replay and record synchronous step failures.
+- Compare errors, dates, maps, sets and bigints when checking journal divergence.
+- Keep running score suites after synchronous faults, report inconclusive judge results without gates,
+  and apply each case minimum to its own samples.
+
 - Removed the test-owned omnibus capability simulator and false production
   parity claims.
 - Replaced hand-written conformance polling loops with bounded Effect

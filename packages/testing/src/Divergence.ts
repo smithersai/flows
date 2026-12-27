@@ -21,20 +21,28 @@ export interface Divergence {
   readonly actual: unknown
 }
 
-const canonicalValue = (value: unknown): string => {
+const canonicalValue = (value: unknown, parents: ReadonlyArray<object> = []): string => {
   // JSON turns all non-finite numbers into null. Keep their spellings
   // unquoted so they also remain distinct from the corresponding strings.
   if (typeof value === "number" && !Number.isFinite(value)) return String(value)
+  if (typeof value === "bigint") return `${value}n`
   if (value === null || typeof value !== "object") {
     return JSON.stringify(value) ?? "undefined"
   }
-  if (Array.isArray(value)) {
-    return `[${value.map(canonicalValue).join(",")}]`
-  }
+  const ancestor = parents.indexOf(value)
+  if (ancestor !== -1) return `ref:${ancestor}`
+  const path = [...parents, value]
+  const encode = (child: unknown) => canonicalValue(child, path)
+  if (Array.isArray(value)) return `[${value.map(encode).join(",")}]`
+  if (value instanceof Date) return `date:${value.getTime()}`
+  if (value instanceof Map) return `map:${encode(Array.from(value.entries()))}`
+  if (value instanceof Set) return `set:${encode(Array.from(value))}`
+  // Error name, message and cause generally aren't enumerable. Exclude
+  // the stack because equivalent failures can originate at different sites.
+  const prefix = value instanceof Error ? `error:${encode([value.name, value.message, value.cause])}` : ""
   const record = value as Record<string, unknown>
-  return `{${
-    Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonicalValue(record[key])}`).join(",")
-  }}`
+  const keys = Object.keys(record).filter((key) => !(value instanceof Error && key === "stack")).sort()
+  return `${prefix}{${keys.map((key) => `${JSON.stringify(key)}:${encode(record[key])}`).join(",")}}`
 }
 
 const entryIndex = (

@@ -61,7 +61,10 @@ const validateScores = (samples: ReadonlyArray<ScoreSample>): Effect.Effect<void
   return Effect.void
 }
 
-const inconclusive = (samples: ReadonlyArray<ScoreSample>, extra: ReadonlyArray<string> = []): Verdict | undefined => {
+const inconclusive = (
+  samples: ReadonlyArray<ScoreSample>,
+  extra: ReadonlyArray<string> = []
+): Extract<Verdict, { _tag: "Inconclusive" }> | undefined => {
   const reasons = [
     ...samples.flatMap((sample) => sample.kind === "inconclusive" ? [sample.reason] : []),
     ...extra
@@ -234,9 +237,13 @@ export const suite = <I>(options: SuiteOptions<I>): Effect.Effect<SuiteReport, S
   Effect.gen(function*() {
     const reports: Array<CaseReport> = []
     for (const suiteCase of options.cases) {
-      const exit = yield* Effect.exit(options.run(suiteCase))
+      const exit = yield* Effect.exit(Effect.suspend(() => options.run(suiteCase)))
       if (exit._tag === "Success") {
-        reports.push({ name: suiteCase.name, verdict: { _tag: "Scored" }, samples: exit.value })
+        reports.push({
+          name: suiteCase.name,
+          verdict: inconclusive(exit.value) ?? { _tag: "Scored" },
+          samples: exit.value
+        })
       } else {
         reports.push({
           name: suiteCase.name,
@@ -267,12 +274,14 @@ export const suite = <I>(options: SuiteOptions<I>): Effect.Effect<SuiteReport, S
     const gates = options.gates ?? {}
     if (gates.mean !== undefined) merge(yield* expectation.mean(gates.mean))
     if (gates.min !== undefined) merge(yield* expectation.min(gates.min))
-    const perCase = Object.fromEntries(
-      options.cases.flatMap((suiteCase) =>
-        suiteCase.minScore === undefined ? [] : [[suiteCase.name, suiteCase.minScore]]
-      )
-    )
-    if (Object.keys(perCase).length > 0) merge(yield* expectation.perCase(perCase))
+    // Case names can repeat. Each minimum applies only to the samples
+    // returned by that particular invocation of the runner.
+    for (const [index, item] of options.cases.entries()) {
+      if (item.minScore !== undefined) {
+        const own = expectScores(reports[index]!.samples)
+        merge(yield* own.perCase({ [item.name]: item.minScore }))
+      }
+    }
     return { cases: reports, samples, verdict }
   })
 

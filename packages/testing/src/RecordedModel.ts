@@ -80,9 +80,22 @@ export const make = (fixture: Fixture, options: Options = {}): Effect.Effect<Rep
     const claim = (request: ModelRequestLike): Effect.Effect<Selection> => {
       const digest = requestShapeDigest(request)
       return Ref.modify<ReadonlyArray<boolean>, Selection>(consumed, (used) => {
-        const candidate = options.strictRequestOrder
-          ? used.findIndex((value) => !value)
-          : fixture.calls.findIndex((call, index) => !used[index] && requestShapeDigest(call.request) === digest)
+        // In unordered mode keep the first shape match for diagnostics,
+        // but prefer a still-available recording for the requested model.
+        let candidate = -1
+        for (const [index, call] of fixture.calls.entries()) {
+          if (used[index]) continue
+          if (options.strictRequestOrder) {
+            candidate = index
+            break
+          }
+          if (requestShapeDigest(call.request) !== digest) continue
+          if (candidate === -1) candidate = index
+          if (call.model === request.modelId) {
+            candidate = index
+            break
+          }
+        }
         if (candidate < 0 || requestShapeDigest(fixture.calls[candidate]!.request) !== digest) {
           return [{ _tag: "Unscripted" as const }, used] as const
         }

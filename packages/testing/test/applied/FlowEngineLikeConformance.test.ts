@@ -21,6 +21,41 @@ describe("FlowEngineLike.layerMemory conformance", () => {
       ))
   }
 
+  it.scoped("does not allocate a generated id already claimed explicitly", () =>
+    Effect.gen(function*() {
+      const engine = yield* EngineSubject.EngineSubject
+      const flow = { name: "testing/ids", steps: [] }
+      const first = yield* engine.run({ flow, payload: "first", executionId: "engine-0" })
+      const second = yield* engine.run({ flow, payload: "second" })
+      expect(second.executionId).not.toBe(first.executionId)
+      expect(second.value).toBe("second")
+      yield* engine.interrupt(first.executionId)
+      expect(yield* engine.result(first.executionId)).toEqual(first)
+    }).pipe(Effect.provide(FlowEngineLike.layerMemory)))
+
+  it.scoped("does not resume an explicitly interrupted suspension", () =>
+    Effect.gen(function*() {
+      const engine = yield* EngineSubject.EngineSubject
+      let runs = 0
+      const flow: EngineSubject.FlowSpec = {
+        name: "testing/abort-after-suspension",
+        steps: [{
+          kind: "step",
+          key: "pause",
+          sealed: false,
+          run: () => ++runs === 1 ? Effect.interrupt : Effect.succeed("restarted")
+        }]
+      }
+      const first = yield* engine.run({ flow, payload: null })
+      expect(first.status).toBe("suspended")
+      yield* engine.interrupt(first.executionId)
+      const aborted = { executionId: first.executionId, status: "aborted" }
+      expect(yield* engine.result(first.executionId)).toEqual(aborted)
+      expect(yield* engine.resume(first.executionId)).toEqual(aborted)
+      expect(yield* engine.run({ flow, payload: null, executionId: first.executionId })).toEqual(aborted)
+      expect(runs).toBe(1)
+    }).pipe(Effect.provide(FlowEngineLike.layerMemory)))
+
   // Pins delayed settlement: an execution whose only step settles far in the
   // future is still reported with its own outcome and value, and the waiting
   // fiber never holds the virtual clock back. This asserts the observable

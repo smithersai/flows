@@ -65,16 +65,22 @@ describe("recorded requests", () => {
     const first = call("partial")
     const fixture = await Effect.runPromise(Fixture.decode({ calls: [{ ...first, failure }] }))
     const seen: Array<ModelEventLike> = []
-    const error = await Effect.runPromise(Effect.gen(function*() {
-      const model = yield* ModelLike
-      const controller = yield* RecordedModel.RecordedModel
-      const result = yield* model.stream(first.request).pipe(
-        Stream.runForEach((event) => Effect.sync(() => { seen.push(event) })),
-        Effect.flip
-      )
-      expect(yield* controller.unconsumed()).toEqual([])
-      return result
-    }).pipe(Effect.provide(RecordedModel.layer(fixture))))
+    const error = await Effect.runPromise(
+      Effect.gen(function*() {
+        const model = yield* ModelLike
+        const controller = yield* RecordedModel.RecordedModel
+        const result = yield* model.stream(first.request).pipe(
+          Stream.runForEach((event) =>
+            Effect.sync(() => {
+              seen.push(event)
+            })
+          ),
+          Effect.flip
+        )
+        expect(yield* controller.unconsumed()).toEqual([])
+        return result
+      }).pipe(Effect.provide(RecordedModel.layer(fixture)))
+    )
     expect(error).toEqual(failure)
     expect(seen).toEqual(first.events)
   })
@@ -94,10 +100,26 @@ describe("recorded requests", () => {
     expect(await Effect.runPromise(Effect.flip(read(first.request)))).toBeInstanceOf(UnscriptedModelError)
   })
 
+  it("claims the requested model first among identical unordered request shapes", async () => {
+    const first = call("same")
+    const second = { ...first, model: "second", request: { ...first.request, modelId: "second" } }
+    const replay = await Effect.runPromise(RecordedModel.make({ calls: [first, second] }))
+    const read = (input: ModelRequestLike) => Stream.runCollect(replay.model.stream(input))
+    const mismatch = await Effect.runPromise(Effect.flip(read({ ...first.request, modelId: "missing" })))
+    expect(mismatch).toBeInstanceOf(ReplayHarnessMismatchError)
+    await Effect.runPromise(read(second.request))
+    expect(await Effect.runPromise(replay.controller.unconsumed())).toEqual([first])
+    await Effect.runPromise(read(first.request))
+    expect(await Effect.runPromise(replay.controller.unconsumed())).toEqual([])
+  })
+
   it("claims each scripted response exactly once when identical requests race", async () => {
     const first = call("same")
     const replay = await Effect.runPromise(RecordedModel.scripted(first))
-    const attempts = Array.from({ length: 16 }, () => Effect.exit(Stream.runCollect(replay.model.stream(first.request))))
+    const attempts = Array.from(
+      { length: 16 },
+      () => Effect.exit(Stream.runCollect(replay.model.stream(first.request)))
+    )
     const results = await Effect.runPromise(Effect.all(attempts, { concurrency: "unbounded" }))
     expect(results.filter((exit) => exit._tag === "Success")).toHaveLength(1)
     expect(await Effect.runPromise(replay.controller.unconsumed())).toEqual([])

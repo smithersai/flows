@@ -102,6 +102,24 @@ describe("Divergence", () => {
     }
   })
 
+  it("compares failure details and non-JSON values without conflating strings", () => {
+    const journal = (value: unknown) => [{ ...entries[0]!, outcome: "failed" as const, value }]
+    for (
+      const [left, right] of [
+        [new Error("a"), new Error("b")],
+        [new Error("same"), new TypeError("same")],
+        [new Date(1), new Date(2)],
+        [new Map([["key", 1]]), new Map([["key", 2]])],
+        [new Set([1]), new Set([2])],
+        [1n, 2n],
+        [1n, "1n"]
+      ]
+    ) {
+      expect(Option.getOrThrow(firstDivergence(journal(left), journal(right))).field).toBe("value")
+    }
+    expect(firstDivergence(journal(new Error("a")), journal(new Error("a")))).toEqual(Option.none())
+  })
+
   it("returns none for equal journals and fails assertions with the typed divergence", async () => {
     expect(firstDivergence(entries, [...entries])).toEqual(Option.none())
     const result = await exit(assertNoDivergence(entries, [{ ...entries[0]!, kind: "other" }, ...entries.slice(1)]))

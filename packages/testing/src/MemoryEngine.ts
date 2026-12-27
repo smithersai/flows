@@ -29,6 +29,7 @@ interface StoredExecution {
   readonly payload: unknown
   readonly idempotencyKey: string | undefined
   readonly journal: ReadonlyArray<JournalEntryLike>
+  readonly completed: ReadonlyMap<string | number, unknown>
   readonly status: ExecutionStatus
   readonly value: unknown
 }
@@ -148,20 +149,6 @@ const appendEntry = (
     return [entry, { ...execution, journal: [...execution.journal, entry] }] as const
   })
 
-const findRecorded = (
-  journal: ReadonlyArray<JournalEntryLike>,
-  stepKey: string,
-  outcome: JournalEntryLike["outcome"]
-): JournalEntryLike | undefined => {
-  for (let index = journal.length - 1; index >= 0; index--) {
-    const entry = journal[index]
-    if (entry !== undefined && entry.stepKey === stepKey && entry.outcome === outcome) {
-      return entry
-    }
-  }
-  return undefined
-}
-
 const stepKind = (flow: FlowSpec, stepKey: string): string => {
   const visit = (steps: ReadonlyArray<StepSpec>): string | undefined => {
     for (const step of steps) {
@@ -176,28 +163,14 @@ const stepKind = (flow: FlowSpec, stepKey: string): string => {
   return visit(flow.steps) ?? "step"
 }
 
-const firstFrontier = (
-  flow: FlowSpec,
-  journal: ReadonlyArray<JournalEntryLike>
-): StepSpec | undefined => {
-  const occurrences = new Map<string, number>()
-  for (const step of flow.steps) {
-    if (step.kind === "step") {
-      const occurrence = occurrences.get(step.key) ?? 0
-      occurrences.set(step.key, occurrence + 1)
-      const completed = journal.filter(
-        (entry) => entry.stepKey === step.key && entry.outcome === "completed"
-      )
-      if (completed[step.sealed ? 0 : occurrence] === undefined) return step
-      continue
-    }
-    const winner = step.branches.find(
-      (branch) => findRecorded(journal, branch.key, "completed") !== undefined
-    )
-    if (winner === undefined) return step
-  }
-  return undefined
-}
+// Branch entries describe what happened inside a race. Only a top-level
+// completion advances the replay frontier. Repeated unsealed steps have
+// distinct positions, even when their keys match a branch or another step.
+const replayKey = (step: StepSpec, position: number): string | number =>
+  step.sealed ? `${step.kind}:${step.key}` : position
+
+const firstFrontier = (execution: StoredExecution): StepSpec | undefined =>
+  execution.flow.steps.find((step, position) => !execution.completed.has(replayKey(step, position)))
 
 const setStatus = (
   store: EngineStore,
@@ -220,7 +193,7 @@ const suspendIfRunning = (
       return [storedResult(execution), execution] as const
     }
     const frontier = activeStepKey === undefined
-      ? firstFrontier(execution.flow, execution.journal)
+      ? firstFrontier(execution)
       : undefined
     const stepKey = activeStepKey ?? frontier?.key
     const journal = stepKey === undefined
@@ -252,7 +225,7 @@ const abort = (
       return [storedResult(execution), execution] as const
     }
     const frontier = activeStepKey === undefined
-      ? firstFrontier(execution.flow, execution.journal)
+      ? firstFrontier(execution)
       : undefined
     const stepKey = activeStepKey ?? frontier?.key
     const journal = stepKey === undefined
@@ -281,42 +254,22 @@ const executeRaceBranch = (
   branch: StepSpec,
   input: unknown,
   index: number,
-  winnerIndex: { value: number | undefined }
+  settled: Set<number>
 ): Effect.Effect<unknown, unknown> => {
   const effect = branch.kind === "step"
-    ? branch.run(input)
+    ? Effect.suspend(() => branch.run(input))
     : executeRace(store, executionId, branch, input)
   return effect.pipe(
     Effect.onExit((exit) => {
-      if (Exit.isSuccess(exit)) {
-        return appendEntry(
-          store,
-          executionId,
-          branch.key,
-          branch.kind,
-          "completed",
-          exit.value
-        ).pipe(Effect.asVoid, Effect.orDie)
-      }
-      if (Cause.hasInterruptsOnly(exit.cause)) {
-        return winnerIndex.value !== undefined && winnerIndex.value !== index
-          ? appendEntry(
-            store,
-            executionId,
-            branch.key,
-            branch.kind,
-            "aborted",
-            undefined
-          ).pipe(Effect.asVoid, Effect.orDie)
-          : Effect.void
-      }
+      if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.void
+      settled.add(index)
       return appendEntry(
         store,
         executionId,
         branch.key,
         branch.kind,
-        "failed",
-        Cause.squash(exit.cause)
+        Exit.isSuccess(exit) ? "completed" : "failed",
+        Exit.isSuccess(exit) ? exit.value : Cause.squash(exit.cause)
       ).pipe(Effect.asVoid, Effect.orDie)
     })
   )
@@ -328,59 +281,25 @@ const executeRace = (
   race: Extract<StepSpec, { readonly kind: "race" }>,
   input: unknown
 ): Effect.Effect<unknown, unknown> =>
-  getExecution(store, executionId).pipe(
-    Effect.orDie,
-    Effect.flatMap((execution) => {
-      for (const branch of race.branches) {
-        const completed = findRecorded(execution.journal, branch.key, "completed")
-        if (completed !== undefined) return Effect.succeed(completed.value)
-      }
-      if (race.branches.length === 0) {
-        return Effect.fail(unavailable(`Race ${race.key} has no branches`))
-      }
-      const winnerIndex: { value: number | undefined } = { value: undefined }
-      return Effect.raceAll(
-        race.branches.map((branch, index) => executeRaceBranch(store, executionId, branch, input, index, winnerIndex)),
-        {
-          onWinner: ({ index }) => {
-            winnerIndex.value = index
-          }
-        }
-      ).pipe(
-        Effect.tap(() =>
-          Effect.gen(function*() {
-            const settled = yield* getExecution(store, executionId)
-            const winner = race.branches.find(
-              (branch) =>
-                findRecorded(settled.journal, branch.key, "completed") !==
-                  undefined
-            )
-            for (const branch of race.branches) {
-              if (branch === winner) continue
-              const hasOutcome = settled.journal.some(
-                (entry) =>
-                  entry.stepKey === branch.key &&
-                  (
-                    entry.outcome === "aborted" ||
-                    entry.outcome === "failed"
-                  )
-              )
-              if (!hasOutcome) {
-                yield* appendEntry(
-                  store,
-                  executionId,
-                  branch.key,
-                  branch.kind,
-                  "aborted",
-                  undefined
-                )
-              }
+  Effect.suspend(() => {
+    if (race.branches.length === 0) {
+      return Effect.fail(unavailable(`Race ${race.key} has no branches`))
+    }
+    const settled = new Set<number>()
+    return Effect.raceAll(
+      race.branches.map((branch, index) => executeRaceBranch(store, executionId, branch, input, index, settled))
+    ).pipe(
+      Effect.tap(() =>
+        Effect.gen(function*() {
+          for (const [index, branch] of race.branches.entries()) {
+            if (!settled.has(index)) {
+              yield* appendEntry(store, executionId, branch.key, branch.kind, "aborted", undefined)
             }
-          }).pipe(Effect.orDie)
-        )
+          }
+        }).pipe(Effect.orDie)
       )
-    })
-  )
+    )
+  })
 
 const executeStep = (
   store: EngineStore,
@@ -388,46 +307,37 @@ const executeStep = (
   step: StepSpec,
   input: unknown,
   active: ActiveExecution,
-  occurrence: number
+  position: number
 ): Effect.Effect<StepOutcome, EngineUnavailableError> =>
   getExecution(store, executionId).pipe(
     Effect.flatMap((execution) => {
-      if (step.kind === "step") {
-        const completed = execution.journal.filter(
-          (entry) => entry.stepKey === step.key && entry.outcome === "completed"
-        )
-        const recorded = completed[step.sealed ? 0 : occurrence]
-        if (recorded !== undefined) {
-          return Effect.succeed({ status: "completed" as const, value: recorded.value })
-        }
-      } else {
-        for (const branch of step.branches) {
-          const recorded = findRecorded(execution.journal, branch.key, "completed")
-          if (recorded !== undefined) {
-            return Effect.succeed({ status: "completed" as const, value: recorded.value })
-          }
-        }
+      const key = replayKey(step, position)
+      if (execution.completed.has(key)) {
+        return Effect.succeed({ status: "completed" as const, value: execution.completed.get(key) })
       }
 
       active.activeStepKey = step.key
       const effect = step.kind === "step"
-        ? step.run(input)
+        ? Effect.suspend(() => step.run(input))
         : executeRace(store, executionId, step, input)
 
       return Effect.exit(effect).pipe(
         Effect.flatMap((exit): Effect.Effect<StepOutcome, EngineUnavailableError> => {
           if (Exit.isSuccess(exit)) {
-            const record = step.kind === "step"
-              ? appendEntry(
-                store,
-                executionId,
-                step.key,
-                step.kind,
-                "completed",
-                exit.value
-              ).pipe(Effect.asVoid)
-              : Effect.void
-            return record.pipe(
+            return modifyExecution(store, executionId, (current) => {
+              const completed = new Map(current.completed).set(key, exit.value)
+              const journal = step.kind === "race" ? current.journal : [
+                ...current.journal,
+                {
+                  index: current.journal.length,
+                  stepKey: step.key,
+                  kind: step.kind,
+                  outcome: "completed" as const,
+                  ...(exit.value === undefined ? {} : { value: exit.value })
+                }
+              ]
+              return [undefined, { ...current, completed, journal }] as const
+            }).pipe(
               Effect.tap(() =>
                 Effect.sync(() => {
                   active.activeStepKey = undefined
@@ -481,19 +391,9 @@ const execute = (
 ): Effect.Effect<ExecutionResult, EngineUnavailableError> =>
   Effect.gen(function*() {
     const execution = yield* getExecution(store, executionId)
-    const occurrences = new Map<string, number>()
     let input = execution.payload
-    for (const step of execution.flow.steps) {
-      const occurrence = occurrences.get(step.key) ?? 0
-      occurrences.set(step.key, occurrence + 1)
-      const outcome = yield* executeStep(
-        store,
-        executionId,
-        step,
-        input,
-        active,
-        occurrence
-      )
+    for (const [position, step] of execution.flow.steps.entries()) {
+      const outcome = yield* executeStep(store, executionId, step, input, active, position)
       if (outcome.status === "failed") {
         return yield* setStatus(store, executionId, "failed", outcome.value)
       }
@@ -536,6 +436,7 @@ const claimExecution = (
       payload: options.payload,
       idempotencyKey: options.idempotencyKey,
       journal: [],
+      completed: new Map(),
       status: "suspended",
       value: undefined
     }
