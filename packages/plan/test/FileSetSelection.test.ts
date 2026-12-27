@@ -79,6 +79,25 @@ describe("file selection", () => {
   })
 })
 
+describe("declaration schemas", () => {
+  const glob: FileSet.Glob = { _tag: "Glob", include: ["src/**"], exclude: ["src/tmp/**"] }
+  const cases: Array<[string, unknown, boolean, boolean]> = [
+    ["a valid glob", glob, true, true],
+    ["an invalid second include", { ...glob, include: [...glob.include, "../outside"] }, false, false],
+    ["an invalid second exclusion", { ...glob, exclude: ["src/tmp/**", "src\\..\\outside"] }, false, false],
+    ["a tree output", tree("dist"), false, true],
+    ["an invalid tree root", tree("dist/../outside"), false, false]
+  ]
+
+  it.each(cases)("validates %s directly and inside a mixed group", (_, entry, readable, writable) => {
+    const group = { _tag: "Filegroup", name: "files", entries: ["README.md", entry] }
+    for (const declaration of [entry, group]) {
+      expect(Schema.is(FileSet.ReadDeclaration)(declaration)).toBe(readable)
+      expect(Schema.is(FileSet.Declaration)(declaration)).toBe(writable)
+    }
+  })
+})
+
 describe("tree ownership and grouping", () => {
   it("the tree root itself is a claimed path", () => {
     expect(FileSet.overlaps(tree("dist"), "dist")).toBe(true)

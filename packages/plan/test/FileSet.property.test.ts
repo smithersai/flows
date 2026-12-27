@@ -228,8 +228,19 @@ describe("FileSet.overlaps properties", () => {
   it("is conservative: a path covered by both entries proves overlap", () => {
     FastCheck.assert(
       FastCheck.property(tinyEntry, tinyEntry, tinyPath, (left, right, path) => {
-        if (covers(left, path) && covers(right, path)) {
-          expect(FileSet.overlaps(left, right)).toBe(true)
+        // Independent random entries rarely cover the same random path.
+        // Always include known owners so every run checks a real collision.
+        const owners: Array<FileSet.Entry> = [
+          path,
+          path.replaceAll("/", "\\"),
+          { _tag: "TreeArtifact", path: path.split("/")[0]! },
+          { _tag: "Glob", include: ["**"] },
+          ...[left, right].filter((entry) => covers(entry, path))
+        ]
+        for (const [index, owner] of owners.entries()) {
+          for (const other of owners.slice(index + 1)) {
+            expect(FileSet.overlaps(owner, other)).toBe(true)
+          }
         }
       }),
       {

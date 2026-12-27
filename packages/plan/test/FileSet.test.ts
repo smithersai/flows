@@ -6,12 +6,6 @@ const glob: FileSet.Glob = { _tag: "Glob", include: ["src/**/*.ts"], exclude: ["
 const tree: FileSet.TreeArtifact = { _tag: "TreeArtifact", path: "dist" }
 
 describe("FileSet", () => {
-  it("validates workspace-relative patterns", () => {
-    expect(Schema.is(FileSet.Pattern)("src/**/*.ts")).toBe(true)
-    expect(Schema.is(FileSet.Pattern)("/absolute/**")).toBe(false)
-    expect(Schema.is(FileSet.Pattern)("src/../secret")).toBe(false)
-  })
-
   it("constructs and expands named groups deterministically", () => {
     const group = FileSet.makeFilegroup("sources", ["a.ts", glob, tree])
     expect(FileSet.expand(["first", group])).toEqual(["first", "a.ts", glob, tree])
@@ -43,54 +37,53 @@ describe("FileSet", () => {
     expect(FileSet.matchesGlob({ _tag: "Glob", include: ["*.ts"] }, "a.ts")).toBe(true)
   })
 
-  it("compares exact paths in canonical separator form", () => {
-    // `workspaceRelative` accepts a backslash as a separator, so the two
-    // spellings below name one workspace path and must overlap.
+  it("canonicalizes every separator in a path", () => {
     expect(FileSet.canonical("dist\\same.js")).toBe("dist/same.js")
-    expect(FileSet.overlaps("dist\\same.js", "dist/same.js")).toBe(true)
-    expect(FileSet.overlaps("dist/same.js", "dist\\same.js")).toBe(true)
-    expect(FileSet.overlaps("dist\\other.js", "dist/same.js")).toBe(false)
-    expect(FileSet.overlaps({ _tag: "TreeArtifact", path: "dist\\nested" }, "dist/nested/a.js")).toBe(true)
-    expect(FileSet.overlaps("dist\\same.js", { _tag: "Glob", include: ["dist/*.js"] })).toBe(true)
-    expect(FileSet.overlaps({ _tag: "Glob", include: ["dist/*.js"] }, "dist\\same.js")).toBe(true)
-    expect(FileSet.overlaps(
-      { _tag: "TreeArtifact", path: "dist" },
-      { _tag: "TreeArtifact", path: "dist\\nested" }
-    )).toBe(true)
+    expect(FileSet.canonical("dist\\js/lib\\main.js")).toBe("dist/js/lib/main.js")
   })
+})
 
-  it("uses the conservative overlap matrix", () => {
-    const all: FileSet.Glob = { _tag: "Glob", include: ["**/*.ts"] }
-    expect(FileSet.overlaps("a", "a")).toBe(true)
-    expect(FileSet.overlaps("a", "b")).toBe(false)
-    expect(FileSet.overlaps("src/a.ts", glob)).toBe(true)
-    expect(FileSet.overlaps(glob, "src/a.ts")).toBe(true)
-    expect(FileSet.overlaps(glob, all)).toBe(true)
-    expect(FileSet.overlaps(tree, "dist/a.js")).toBe(true)
-    expect(FileSet.overlaps("dist/a.js", tree)).toBe(true)
-    expect(FileSet.overlaps(tree, { _tag: "TreeArtifact", path: "dist/nested" })).toBe(true)
-    expect(FileSet.overlaps(tree, { _tag: "TreeArtifact", path: "other" })).toBe(false)
-    expect(FileSet.overlaps(tree, glob)).toBe(true)
-    expect(FileSet.overlaps(glob, tree)).toBe(true)
+describe("FileSet.overlaps", () => {
+  const nested: FileSet.TreeArtifact = { _tag: "TreeArtifact", path: "dist\\nested" }
+  const scripts: FileSet.Glob = { _tag: "Glob", include: ["dist/*.js"] }
+  const all: FileSet.Glob = { _tag: "Glob", include: ["**/*.ts"] }
+  const cases: Array<[FileSet.Entry, FileSet.Entry, boolean]> = [
+    ["a", "a", true],
+    ["a", "b", false],
+    ["dist\\same.js", "dist/same.js", true],
+    ["dist\\other.js", "dist/same.js", false],
+    ["dist\\same.js", scripts, true],
+    ["dist\\nested\\same.js", scripts, false],
+    ["src/a.ts", glob, true],
+    ["src\\deep/skip.ts", glob, false],
+    [glob, all, true],
+    [tree, "dist/a.js", true],
+    [nested, "dist/nested/a.js", true],
+    [tree, nested, true],
+    [tree, { _tag: "TreeArtifact", path: "dist/nested" }, true],
+    [tree, { _tag: "TreeArtifact", path: "other" }, false],
+    [tree, glob, true]
+  ]
+
+  it.each(cases)("compares %j and %j in both orders (overlap %s)", (left, right, expected) => {
+    expect(FileSet.overlaps(left, right)).toBe(expected)
+    expect(FileSet.overlaps(right, left)).toBe(expected)
   })
 })
 
 describe("FileSet.workspaceRelative", () => {
-  it("admits ordinary relative paths and patterns", () => {
-    for (const path of ["a.txt", "src/deep/b.ts", "src/**/*.ts", ".env", "a*b/c"]) {
-      expect(FileSet.workspaceRelative(path)).toBe(true)
-    }
+  // Aliases like "./a.txt" and "a.txt" name the same file but defeat
+  // exact-string overlap checks. Both entry points must reject the alias.
+  const valid = ["a.txt", "src/deep/b.ts", "src/**/*.ts", ".env", "a*b/c", "dir\\sub/file"]
+  const invalid = ["/abs", "/absolute/**", "../up", "a/../b", "src/../secret", "./a.txt", "a//b", "a/", "C:/win"]
+
+  it.each([...valid, ...invalid])("validates %j consistently through the predicate and schema", (path) => {
+    const expected = valid.includes(path)
+    expect(FileSet.workspaceRelative(path)).toBe(expected)
+    expect(Schema.is(FileSet.Pattern)(path)).toBe(expected)
   })
 
-  it("refuses absolute, upward, and aliasing spellings", () => {
-    // Aliasing forms matter as much as escapes: `./a.txt` and `a.txt` name
-    // one file with two spellings, which defeats exact-string overlap.
-    for (const path of ["/abs", "../up", "a/../b", "./a.txt", "a//b", "a/", "C:/win"]) {
-      expect(FileSet.workspaceRelative(path)).toBe(false)
-    }
-  })
-
-  it("is the Pattern schema's own filter", () => {
+  it("enforces relative paths when decoding entries", () => {
     expect(Schema.decodeUnknownResult(FileSet.Pattern)("./aliased.txt")._tag).toBe("Failure")
     expect(Schema.decodeUnknownResult(FileSet.Entry)("../escape")._tag).toBe("Failure")
     expect(Schema.decodeUnknownResult(FileSet.ReadEntry)("/absolute")._tag).toBe("Failure")
