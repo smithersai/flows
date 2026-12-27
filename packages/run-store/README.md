@@ -30,6 +30,7 @@ The root exports these namespaces, also available from matching
 | `RunStore`     | `RunStatus`, `RunStoreErrorCode`, `RunStoreError`, `RunSnapshot`, `RunRow`, `CreateOptions`, and `TransitionGuard`; outcome types `RequestCancelOutcome`, `ClaimOutcome`, `ClaimAndOwnOutcome`, `ActivateOutcome`, `AbandonClaimOutcome`, `RecoverClaimOutcome`, `HeartbeatOutcome`, and `TransitionOutcome`; `Service` / `RunStore` for create/get/cancel, claim/activate/recover/steal, heartbeat, and owned transitions; `make`, `makeNoop`, `layerNoop`, and SQL `layer`. |
 | `Ownership`    | `OwnerId` (re-exported from `@smthrs/journal`, which defines it as the fence on durable appends), `LivenessEvidence`, `LivenessProbe`, `heartbeatInterval`, `heartbeatStaleAfter`, `heartbeatSkewAllowance`, `heartbeatWriteTolerance`, and `heartbeatLoop`.                                                                                                                                                                                                                  |
 | `AttemptStore` | `AttemptStoreErrorCode`, `AttemptStoreError`, `AttemptId`, `Attempt`, `FinishAttempt`, `AttemptPatch`, `Options`, and result types `PutResult`, `PatchResult`, `HeartbeatResult`, `FinishResult`; `Service` / `AttemptStore` operations `put`, `get`, `heartbeat`, `finish`, and `patch`; `makeWith`, `make`, `makeNoop`, `layerNoop`, `layer`, and `layerWith`.                                                                                                              |
+| `RunStoreMetrics` | `claims`, `transitions`, and `heartbeats` counters and the per-outcome views `claim`, `claimAndOwn`, `activate`, `steal`, `heartbeat`, and `transition`. |
 | `Migrations`   | `set` (the namespaced migration set for `flows_runs` and `flows_attempts`), `run`, and prerequisite `layer`.                                                                                                                                                                                                                                                                                                                                                                  |
 
 The root is written against the driver-neutral `@smthrs/database` contract and
@@ -59,5 +60,16 @@ const program = Effect.gen(function*() {
   yield* store.create("run-1", "{}")
 }).pipe(Effect.provide(runs))
 ```
+
+## Heartbeat timing
+
+`Ownership.heartbeatLoop` counts pending writes and retry delays against
+`heartbeatWriteTolerance`. A successful pulse renews the budget from the
+timestamp sent to the store. An expired write triggers interruption, which
+depends on the driver yielding and completing cancellation.
+
+`AttemptStore.heartbeat` keeps the newer timestamp and checkpoint when an
+older pulse arrives. An equal-time pulse can update the checkpoint. A pulse
+without a checkpoint preserves the stored value.
 
 See the [run ownership concept](../../docs/pages/internals.md#claims-and-fencing).

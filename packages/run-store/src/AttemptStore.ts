@@ -252,6 +252,11 @@ export type FinishResult =
 export interface Service {
   readonly put: (attempt: Attempt, owner: OwnerId) => Effect.Effect<PutResult, AttemptStoreError>
   readonly get: (id: AttemptId) => Effect.Effect<Option.Option<Attempt>, AttemptStoreError>
+  /**
+   * A late heartbeat reports `Updated` while the owner is current, but
+   * cannot replace a newer timestamp or its checkpoint. Pulses with equal
+   * timestamps apply their checkpoints in write order.
+   */
   readonly heartbeat: (
     runId: string,
     stepKeyDigest: string,
@@ -617,8 +622,11 @@ export const makeWith = (
             const updated = yield* sql<{ readonly attempt: number }>`
             UPDATE flows_attempts
             SET
-              heartbeat_at_ms = ${nowMs},
-              checkpoint_json = COALESCE(${checkpoint}, checkpoint_json)
+              heartbeat_at_ms = MAX(COALESCE(heartbeat_at_ms, ${nowMs}), ${nowMs}),
+              checkpoint_json = CASE
+                WHEN heartbeat_at_ms > ${nowMs} THEN checkpoint_json
+                ELSE COALESCE(${checkpoint}, checkpoint_json)
+              END
             WHERE run_id = ${runId}
               AND step_key_digest = ${stepKeyDigest}
               AND attempt = ${attempt}

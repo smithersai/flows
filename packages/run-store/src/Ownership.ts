@@ -118,7 +118,9 @@ export {
  * run rather than while it is still running side effects. Past that allowance
  * the fence still protects durable writes but non-durable side effects may
  * overlap; see {@link heartbeatWriteTolerance}. Every successful pulse re-arms
- * the window.
+ * the window from the timestamp sent to the store. Time spent waiting for
+ * a write counts against the same budget as retries. At expiry an in-flight
+ * write is interrupted, subject to the driver's cancellation and cleanup.
  *
  * @since 0.1.0
  * @category supervision
@@ -129,22 +131,24 @@ export const heartbeatLoop = (
 ): Effect.Effect<never, never, RunStore> =>
   Effect.gen(function*() {
     const runStore = yield* RunStore
+    const intervalMs = Duration.toMillis(heartbeatInterval)
     const toleranceMs = Duration.toMillis(heartbeatWriteTolerance)
-    let lastPulseMs = yield* Clock.currentTimeMillis
-    return yield* Effect.sleep(heartbeatInterval).pipe(
-      Effect.andThen(Clock.currentTimeMillis),
-      Effect.flatMap((nowMs) =>
-        runStore.heartbeat(runId, owner, nowMs).pipe(
-          Effect.flatMap((outcome) =>
-            outcome._tag === "Updated"
-              ? Effect.sync(() => {
-                lastPulseMs = nowMs
-              })
-              : Effect.interrupt
-          ),
-          Effect.catch(() => nowMs - lastPulseMs >= toleranceMs ? Effect.interrupt : Effect.void)
-        )
-      ),
-      Effect.forever
-    )
+    let deadline = (yield* Clock.currentTimeMillis) + toleranceMs
+    return yield* Effect.forever(Effect.gen(function*() {
+      const remaining = deadline - (yield* Clock.currentTimeMillis)
+      if (remaining <= 0) return yield* Effect.interrupt
+      yield* Effect.sleep(Math.min(intervalMs, remaining))
+      const nowMs = yield* Clock.currentTimeMillis
+      if (nowMs > deadline) return yield* Effect.interrupt
+      // An immediate recovery on the expiry tick can still renew the lease.
+      // Never give a pending write a new window of its own.
+      const result = yield* runStore.heartbeat(runId, owner, nowMs).pipe(
+        Effect.timeoutOrElse({ duration: deadline - nowMs, orElse: () => Effect.interrupt }),
+        Effect.result
+      )
+      if (result._tag === "Success") {
+        if (result.success._tag !== "Updated" || (yield* Clock.currentTimeMillis) > deadline) return yield* Effect.interrupt
+        deadline = nowMs + toleranceMs
+      }
+    }))
   })

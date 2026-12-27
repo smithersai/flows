@@ -204,11 +204,9 @@ export type ClaimAndOwnOutcome =
   | { readonly _tag: "HeartbeatFresh" }
   | { readonly _tag: "SnapshotChanged" }
   /**
-   * The caller expected a running run owned by someone else and supplied no
-   * matching `LivenessEvidence`, so it was refused before any compare-and-swap
-   * ran. Re-reading and retrying cannot make progress; supply evidence, or use
-   * `steal`. This replaces the `SnapshotChanged` this path used to report,
-   * which asserted a comparison it never performed.
+   * The same running snapshot is still present, but the caller supplied
+   * no matching `LivenessEvidence`. A retry with the same snapshot needs
+   * evidence. A changed stale snapshot instead reports `SnapshotChanged`.
    */
   | { readonly _tag: "EvidenceRequired" }
 
@@ -827,16 +825,18 @@ export const make: Effect.Effect<Service, never, DurableWriter | SqlClient.SqlCl
         if (!canReplaceExpectedOwner) {
           return read("claimAndOwn", selectRun(sql, runId)).pipe(
             Effect.map((current) => {
-              const loss = classifyClaimLoss(current[0], nowMs)
-              // No CAS ran on this path — the caller expected a running run owned
-              // by someone else and supplied no matching evidence, so it was
-              // refused before the write. `SnapshotChanged` therefore asserts
-              // something this branch never tested, and it is the one classification
-              // that misdirects: a recovery sweeper told its snapshot was wrong
-              // re-reads, gets the identical snapshot, and calls again, livelocking
-              // on a run that is genuinely recoverable. The other three still
-              // describe the row itself and are reported unchanged.
-              return loss === snapshotChanged ? evidenceRequired : loss
+              const row = current[0]
+              const loss = classifyClaimLoss(row, nowMs)
+              // Even without a write, distinguish a stale caller snapshot
+              // from an unchanged one that needs evidence to make progress.
+              if (row === undefined || loss !== snapshotChanged) return loss
+              return row.status === expected.status &&
+                  row.ownerHostId === expected.owner?.hostId &&
+                  row.ownerPid === expected.owner?.pid &&
+                  row.ownerNonce === expected.owner?.nonce &&
+                  row.heartbeatAtMs === expected.heartbeatAtMs
+                ? evidenceRequired
+                : snapshotChanged
             })
           )
         }

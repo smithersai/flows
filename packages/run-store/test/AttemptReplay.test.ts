@@ -364,3 +364,15 @@ check(
       expect(yield* read(s)).toEqual({ ...row, state: "ACTIVE", meta: "late" })
     })
 )
+
+check("late heartbeats preserve the newer timestamp and matching checkpoint", (s) =>
+  Effect.gen(function*() {
+    yield* s.put(row, owner)
+    expect(yield* s.heartbeat("r", "step", 0, owner, 200, { cursor: 2 })).toEqual({ _tag: "Updated" })
+    expect(yield* s.heartbeat("r", "step", 0, owner, 100, { cursor: 1 })).toEqual({ _tag: "Updated" })
+    expect(yield* read(s)).toEqual({ ...row, heartbeatAtMs: 200, checkpoint: { cursor: 2 } })
+    yield* s.heartbeat("r", "step", 0, owner, 200, null)
+    expect(yield* read(s)).toEqual({ ...row, heartbeatAtMs: 200, checkpoint: null })
+    yield* s.heartbeat("r", "step", 0, owner, 300)
+    expect(yield* read(s)).toEqual({ ...row, heartbeatAtMs: 300, checkpoint: null })
+  }))

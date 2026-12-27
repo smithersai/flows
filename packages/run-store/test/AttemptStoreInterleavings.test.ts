@@ -110,10 +110,19 @@ describe("AttemptStore ownership interleavings", () => {
       expect(result.runTransition).toEqual({ _tag: "Transitioned" })
       expect(["Finished", "FenceLost"]).toContain(result.attemptFinish._tag)
       expect(result.run.status).toBe("completed")
-      expect(result.attemptFinish._tag === "Finished" ? result.attempt.state : "running").toBe(
-        result.attemptFinish._tag === "Finished" ? "completed" : "running"
-      )
+      expect(result.attempt.state).toBe(result.attemptFinish._tag === "Finished" ? "completed" : "running")
     }))
+
+  it.effect("leaves the attempt untouched when the run completes first", () =>
+    migrated(Effect.gen(function*() {
+      const { attempts, runs } = yield* arrange
+      const before = yield* attempts.get(id)
+      expect(yield* runs.transitionOwned(id.runId, ownerB, "completed")).toEqual({ _tag: "Transitioned" })
+      expect(yield* attempts.finish({ ...id, state: "completed", finishedAtMs: 50 }, ownerB)).toEqual({
+        _tag: "FenceLost"
+      })
+      expect(yield* attempts.get(id)).toEqual(before)
+    })))
 
   // `patch` is fenced on run ownership like every other write: a delayed
   // patch from the pre-takeover owner arrives after the takeover owner

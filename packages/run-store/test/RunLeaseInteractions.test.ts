@@ -394,3 +394,28 @@ check("a conflicting create cannot overwrite a running lease or attach ancestry"
     expect(yield* Effect.flip(s.create("r", "false", { parentRunId: "other" }))).toMatchObject({ code: "constraint" })
     expect(yield* s.get("r")).toEqual(before)
   }))
+
+check("a changed running snapshot needs a refresh before more evidence", (s) =>
+  Effect.gen(function*() {
+    yield* own(s)
+    expect(yield* s.claimAndOwn("r", live, b, late)).toEqual({ _tag: "EvidenceRequired" })
+    for (const snapshot of [
+      { ...live, heartbeatAtMs: 9 },
+      { ...live, owner: { ...a, nonce: "older" } },
+      { ...live, owner: { ...a, hostId: "other" } },
+      { ...live, owner: { ...a, pid: 2 } }
+    ]) {
+      expect(yield* s.claimAndOwn("r", snapshot, b, late)).toEqual({ _tag: "SnapshotChanged" })
+    }
+    expect(yield* s.get("r")).toMatchObject(live)
+  }))
+
+for (const status of ["suspended", "completed"] as const) {
+  check("a changed running snapshot reports a transition to " + status, (s) =>
+    Effect.gen(function*() {
+      yield* own(s)
+      yield* s.transitionOwned("r", a, status)
+      expect(yield* s.claimAndOwn("r", live, b, late)).toEqual({ _tag: "SnapshotChanged" })
+      expect(yield* s.get("r")).toMatchObject({ status, owner: null })
+    }))
+}

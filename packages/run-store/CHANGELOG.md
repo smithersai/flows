@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Heartbeat supervision counts time spent waiting for writes against the
+  existing tolerance, including a write that never completes.
+- `claimAndOwn` distinguishes a changed stale snapshot from one that still
+  needs liveness evidence. Existing admission rules are unchanged.
+- Late attempt heartbeats preserve the newer pulse and its checkpoint.
+  Equal-time pulses can still update the checkpoint.
+
 ### Added
 
 - Split out of `@smthrs/journal`: `RunStore`, `AttemptStore`, and `Ownership`
