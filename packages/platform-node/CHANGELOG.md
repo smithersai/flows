@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Recursive directory creation accepts a parent concurrently created by a sibling.
+- Directory listings skip entries that disappear during traversal.
+- Forced removal tolerates missing parents and continues past vanished children.
+
 ### Added
 
 - Initial extraction from the dissolved `@smthrs/host`. `NodeHost` and

@@ -116,7 +116,12 @@ def parent(root, path, create=False, mode=0o777):
             except FileNotFoundError:
                 if not create:
                     raise
-                os.mkdir(name, mode, dir_fd=fd)
+                try:
+                    os.mkdir(name, mode, dir_fd=fd)
+                except FileExistsError:
+                    # A sibling may have created this parent. The same directory
+                    # open below still verifies its type and refuses links.
+                    pass
                 nxt = os.open(name, os.O_RDONLY | DIRECTORY | NOFOLLOW, dir_fd=fd)
             os.close(fd)
             fd = nxt
@@ -212,12 +217,19 @@ def list_dir(root, path, recursive, budget):
                 names.append((entry, relative))
         names.sort(key=lambda item: item[0])
         for entry, relative in names:
-            info = os.stat(entry, dir_fd=current, follow_symlinks=False)
+            try:
+                info = os.stat(entry, dir_fd=current, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
             result.append(relative)
             # The lstat above makes S_ISDIR false for a link to a directory,
             # so this descends only into real subdirectories.
             if recursive and stat.S_ISDIR(info.st_mode):
-                child = os.open(entry, os.O_RDONLY | DIRECTORY | NOFOLLOW, dir_fd=current)
+                try:
+                    child = os.open(entry, os.O_RDONLY | DIRECTORY | NOFOLLOW, dir_fd=current)
+                except FileNotFoundError:
+                    result.pop()
+                    continue
                 try:
                     result.extend(walk(child, relative))
                 finally:
@@ -271,7 +283,7 @@ def glob_regex(pattern):
         # flag is rather than as an opaque interpreter crash.
         raise BadArgument("glob pattern is not translatable: " + str(invalid))
 
-def remove_at(directory, name, recursive):
+def remove_at(directory, name, recursive, force):
     info = os.stat(name, dir_fd=directory, follow_symlinks=False)
     if stat.S_ISLNK(info.st_mode):
         raise OSError(errno.ELOOP, "symbolic links are outside the atomic boundary", name)
@@ -284,7 +296,11 @@ def remove_at(directory, name, recursive):
     child = os.open(name, os.O_RDONLY | DIRECTORY | NOFOLLOW, dir_fd=directory)
     try:
         for entry in os.listdir(child):
-            remove_at(child, entry, True)
+            try:
+                remove_at(child, entry, True, force)
+            except FileNotFoundError:
+                # A vanished child does not finish the rest of the traversal.
+                if not force: raise
     finally:
         os.close(child)
     os.rmdir(name, dir_fd=directory)
@@ -418,11 +434,13 @@ def main(request, content_limit, response_limit):
         if operation == "readDirectory":
             return list_dir(root, confined(request["path"]), bool(options.get("recursive")), response_limit)
         if operation == "remove":
-            directory, name = parent(root, confined(request["path"]))
-            try: remove_at(directory, name, bool(options.get("recursive")))
+            force = bool(options.get("force"))
+            try:
+                directory, name = parent(root, confined(request["path"]))
+                try: remove_at(directory, name, bool(options.get("recursive")), force)
+                finally: os.close(directory)
             except FileNotFoundError:
-                if not options.get("force"): raise
-            finally: os.close(directory)
+                if not force: raise
             return None
         if operation == "rename":
             old_dir, old_name = parent(root, confined(request["from"]))
