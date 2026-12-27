@@ -1,71 +1,139 @@
+import { describe, expect, it } from "@effect/vitest"
 import { Journal, JournalEvent } from "@smthrs/journal"
 import * as TestJournal from "@smthrs/journal/test/TestJournal"
-import { Effect, Layer, Logger } from "effect"
-import { describe, expect, it } from "vitest"
+import { Cause, Deferred, Effect, Fiber, Layer, Logger } from "effect"
+import { TestClock } from "effect/testing"
 import { layerJournalForwarding } from "../src/JournalLogger.ts"
 
-const run = <A, E>(program: Effect.Effect<A, E, never>) => Effect.runPromise(program.pipe(Effect.scoped))
+const runId = JournalEvent.RunId.make("obs-run")
+
+// Wait for a single delivery attempt, even if the journal rejects the record.
+// Each call builds a fresh logger against the same journal.
+const logOnce = Effect.fn(function*(log: Effect.Effect<void>) {
+  const journal = yield* Journal.Journal
+  const attempted = yield* Deferred.make<void>()
+  const sink = Journal.layerNoop({
+    emitLossy: (input) => journal.emitLossy(input).pipe(Effect.ensuring(Deferred.succeed(attempted, undefined)))
+  })
+  yield* log.pipe(
+    Effect.andThen(Deferred.await(attempted)),
+    Effect.provide(Layer.provide(layerJournalForwarding({ runId }), sink))
+  )
+})
+
+const entriesAfter = (program: Effect.Effect<void, never, Journal.Journal>) =>
+  Effect.gen(function*() {
+    const journal = yield* Journal.Journal
+    yield* program
+    yield* journal.flush
+    return (yield* journal.entries({ runId, limit: 10 })).entries
+  }).pipe(Effect.provide(TestJournal.layer()))
 
 describe("JournalLogger", () => {
-  it("forwards versioned records without changing the logged effect", async () => {
-    const result = await run(
-      Effect.gen(function*() {
-        const journal = yield* Journal.Journal
-        yield* Effect.logInfo("hello")
-        yield* Effect.sleep("10 millis")
-        yield* journal.flush
-        return yield* journal.entries({ runId: "obs-run" as JournalEvent.RunId, limit: 10 })
-      }).pipe(
-        // One journal layer value, provided once: each `TestJournal.layer()`
-        // call opens its own `:memory:` database, so building two of them would
-        // forward into a different database than the assertion reads.
-        Effect.provide(Layer.provideMerge(layerJournalForwarding({ runId: "obs-run" }), TestJournal.layer()))
+  it.effect("forwards versioned records in order on immediate scope close", () =>
+    Effect.gen(function*() {
+      const entries = yield* entriesAfter(
+        Effect.gen(function*() {
+          yield* Effect.logInfo("first")
+          yield* Effect.logInfo("second")
+          yield* Effect.logInfo("last")
+        }).pipe(Effect.provide(layerJournalForwarding({ runId })))
       )
-    )
+      expect(entries.map((entry) => entry.eventType)).toEqual(["telemetry.log", "telemetry.log", "telemetry.log"])
+      expect(entries.map((entry) => entry.payload)).toMatchObject([
+        { version: 1, level: "Info", message: ["first"] },
+        { message: ["second"] },
+        { message: ["last"] }
+      ])
+      expect(entries[0]?.payload).not.toHaveProperty("cause")
+    }))
 
-    expect(result.entries).toHaveLength(1)
-    expect(result.entries[0]?.eventType).toBe("telemetry.log")
-    expect(result.entries[0]?.payload).toMatchObject({ version: 1, level: "Info", message: ["hello"] })
-  })
+  it.effect("continues the source sequence when a logger is rebuilt for the run", () =>
+    Effect.gen(function*() {
+      const entries = yield* entriesAfter(Effect.gen(function*() {
+        yield* logOnce(Effect.logInfo("original"))
+        yield* logOnce(Effect.logInfo("resumed"))
+      }))
+      expect(entries.map((entry) => entry.sourceSeq)).toEqual([0, 1])
+      expect(entries[1]?.payload).toMatchObject({ message: ["resumed"] })
+    }))
 
-  it("drops when full and swallows journal failures", async () => {
-    const result = await run(
-      Effect.gen(function*() {
-        yield* Effect.logInfo("does not fail")
-        // The forwarder is a forked worker, so the failing `emitLossy` only
-        // runs if the scope stays open long enough for it to drain the queue.
-        yield* Effect.sleep("20 millis")
-        return "ok"
-      }).pipe(
-        Effect.provide(
-          Layer.provide(layerJournalForwarding({ runId: "drop-run", capacity: 1 }), Journal.layerNoop())
-        )
+  it.effect("forwards failure details with and without a log message", () =>
+    Effect.gen(function*() {
+      const entries = yield* entriesAfter(logOnce(Effect.logError("step failed", Cause.fail(new Error("boom")))))
+      expect(entries[0]?.payload).toMatchObject({
+        message: ["step failed"],
+        cause: expect.stringContaining("boom")
+      })
+      const alone = yield* entriesAfter(logOnce(Effect.logError(Cause.fail(new Error("only cause")))))
+      expect(alone[0]?.payload).toMatchObject({ cause: expect.stringContaining("only cause") })
+    }))
+
+  it.effect("drops overflow without blocking the caller and continues after journal failure", () =>
+    Effect.gen(function*() {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const seen: Array<unknown> = []
+      const sink = Journal.layerNoop({
+        emitLossy: (input) =>
+          Effect.gen(function*() {
+            seen.push(input.payload)
+            yield* Deferred.succeed(entered, undefined)
+            yield* Deferred.await(release)
+            return yield* Journal.makeNoop().emitLossy(input)
+          })
+      })
+      yield* Effect.gen(function*() {
+        yield* Effect.logInfo("in flight")
+        yield* Deferred.await(entered)
+        yield* Effect.logInfo("queued")
+        yield* Effect.logInfo("overflow")
+        yield* Deferred.succeed(release, undefined)
+      }).pipe(Effect.provide(Layer.provide(layerJournalForwarding({ runId, capacity: 1 }), sink)))
+      expect(seen).toMatchObject([{ message: ["in flight"] }, { message: ["queued"] }])
+    }))
+
+  it.effect("interrupts a stalled delivery after a bounded drain", () =>
+    Effect.gen(function*() {
+      const entered = yield* Deferred.make<void>()
+      const attempts: Array<unknown> = []
+      const sink = Journal.layerNoop({
+        emitLossy: (input) => {
+          attempts.push(input.payload)
+          return Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
+        }
+      })
+      const logging = yield* Effect.logInfo("stalled").pipe(
+        Effect.andThen(Deferred.await(entered)),
+        Effect.andThen(Effect.logInfo("pending")),
+        Effect.provide(Layer.provide(layerJournalForwarding({ runId }), sink)),
+        Effect.forkChild
       )
-    )
-    expect(result).toBe("ok")
-  })
+      yield* Deferred.await(entered)
+      yield* TestClock.adjust("2 seconds")
+      expect(logging.pollUnsafe()).toBeUndefined()
+      yield* TestClock.adjust("1 second")
+      yield* Fiber.join(logging)
+      expect(attempts).toMatchObject([{ message: ["stalled"] }])
+    }))
 
-  it("keeps the ambient loggers when asked to merge with them", async () => {
-    const seen: Array<unknown> = []
-    const ambient = Logger.make<unknown, void>((options) => {
-      seen.push(options.message)
-    })
-    await run(
-      Effect.gen(function*() {
-        const journal = yield* Journal.Journal
-        yield* Effect.logInfo("merged")
-        yield* Effect.sleep("10 millis")
-        yield* journal.flush
-      }).pipe(
-        Effect.provide(
-          Layer.provideMerge(
-            layerJournalForwarding({ runId: "obs-merge", mergeWithExisting: true }),
-            Layer.merge(TestJournal.layer(), Logger.layer([ambient], { mergeWithExisting: false }))
+  it.effect("keeps the ambient loggers when asked to merge with them", () =>
+    Effect.gen(function*() {
+      const seen: Array<unknown> = []
+      const ambient = Logger.make<unknown, void>((options) => {
+        seen.push(options.message)
+      })
+      const entries = yield* entriesAfter(
+        Effect.logInfo("merged").pipe(
+          Effect.provide(
+            Layer.provide(
+              layerJournalForwarding({ runId, mergeWithExisting: true }),
+              Logger.layer([ambient], { mergeWithExisting: false })
+            )
           )
         )
       )
-    )
-
-    expect(seen).toEqual([["merged"]])
-  })
+      expect(entries[0]?.payload).toMatchObject({ message: ["merged"] })
+      expect(seen).toEqual([["merged"]])
+    }))
 })

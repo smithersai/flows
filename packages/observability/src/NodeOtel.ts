@@ -12,7 +12,7 @@ import { PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics"
 import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base"
 import type * as Duration from "effect/Duration"
 import type * as Layer from "effect/Layer"
-import type { Configuration as ResourceConfiguration } from "./Resource.ts"
+import { configToAttributes, type Configuration as ResourceConfiguration } from "./Resource.ts"
 
 /**
  * Node OTLP/HTTP layer options.
@@ -40,6 +40,7 @@ const endpointFor = (endpoint: string, signal: "traces" | "metrics" | "logs"): s
  * @slop
  */
 export const layerOtel = (options: Options): Layer.Layer<never> => {
+  configToAttributes(options.resource)
   return NodeSdk.layer(() => {
     const endpoint = options.endpoint
     const spanProcessor = new BatchSpanProcessor(new OTLPTraceExporter({ url: endpointFor(endpoint, "traces") }))

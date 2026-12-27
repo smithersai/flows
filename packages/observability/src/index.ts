@@ -16,11 +16,12 @@
  * resolves a host-specific OpenTelemetry SDK — `NodeOtel` reaches Node
  * built-ins through `@effect/opentelemetry/NodeSdk` — so re-exporting either
  * would put a `node:` import in the root entry and break the browser bundle
- * this package guarantees. Import them by subpath instead:
- * `@smthrs/observability/NodeOtel`.
+ * this package guarantees. Use a host subpath such as
+ * `@smthrs/observability/NodeOtel` for the SDK or the root for OTLP over fetch.
  *
  * ```ts
- * import * as Otlp from "@smthrs/observability"
+ * import { Otlp } from "@smthrs/observability"
+ * const layer = Otlp.layerFetch({ baseUrl: "http://localhost:4318" })
  * ```
  *
  * @since 0.1.0
