@@ -1734,9 +1734,14 @@ export const layer = (
                 const queued = batch[index]!
                 perRun.set(queued.runId, (perRun.get(queued.runId) ?? 0) + 1)
               })
-              return Effect.forEach(perRun, ([runId, committed]) => noteCommitted(runId, committed), {
-                discard: true
-              })
+              // A cancelled capture cannot undo the committed batch. Keep
+              // processing other runs and leave durable caller cancellation intact.
+              return Effect.forEach(
+                perRun,
+                ([runId, committed]) =>
+                  Effect.catchCauseIf(noteCommitted(runId, committed), Cause.hasInterruptsOnly, () => Effect.void),
+                { discard: true }
+              )
             }),
             Effect.tap(() => Effect.sync(() => settle(batch.length))),
             Effect.catch((cause) => Effect.sync(() => failSink(cause, batch))),

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Avoid reporting a committed batch as lost when automatic checkpoint capture is interrupted.
 - Discarded rolled-back savepoint entries from journal notifications and producer deduplication.
 - Prevented manual and automatic checkpoints from skipping earlier queued entries on the same journal.
 - Counted lossy queue evictions, dropped admissions and failed batch records separately from emission receipts.

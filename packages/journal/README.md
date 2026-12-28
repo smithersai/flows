@@ -86,7 +86,9 @@ queued entries until they settle. Call `flush` before reading the complete
 local history. A checkpoint covering a pending entry fails with
 `checkpoint_invalid`. Call `flush` outside the transaction, rebuild the
 snapshot from the settled history, and retry. Automatic compaction defers
-capture while that prefix is pending.
+capture while that prefix is pending. If capture is interrupted after a
+queued batch commits, `flush` still reports the committed batch as written.
+An interruption during the write itself still reports `sink_failed`.
 
 The standalone example uses `emitDurableUnfenced`. For owned
 runs pass the current owner to `emitDurable(input, owner)`.

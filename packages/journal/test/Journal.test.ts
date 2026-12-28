@@ -1696,6 +1696,37 @@ describe("Queued journal settlement", () => {
       expect(writes).toBe(3)
     }))
 
+  effect("keeps committed batches after interrupted lossy capture", () => {
+    const run = runId("interrupted-capture")
+    const source = sourceId("producer")
+    const captures: Array<number> = []
+    return runJournal(
+      Effect.gen(function*() {
+        const journal = yield* Journal
+        const first = input(run, source, "first", {}, sourceSeq(0))
+        yield* journal.emitLossy(first)
+        expect((yield* Effect.result(journal.flush))._tag).toBe("Success")
+        expect(yield* journal.emitLossy(first)).toMatchObject({ _tag: "Duplicate", status: "committed" })
+        yield* journal.emitLossy(input(run, source, "second", {}))
+        yield* journal.flush
+        expect(captures).toEqual([0, 1])
+        const page = yield* journal.entries({ runId: run, limit: 2 })
+        expect(page.entries.map((entry) => entry.eventType)).toEqual(["first", "second"])
+      }),
+      {
+        capacity: 4,
+        overflow: "reject",
+        compaction: {
+          entryThreshold: 1,
+          capture: (_, seq) => {
+            captures.push(seq)
+            return Effect.interrupt
+          }
+        }
+      }
+    )
+  })
+
   effect("releases a batch interrupted by its sink and drains the next one", () => {
     const database = Layer.provideMerge(
       Layer.effect(
