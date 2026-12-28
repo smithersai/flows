@@ -44,7 +44,11 @@ Skyframe keeps a reverse-dependency graph: a changed file dirties its consumers,
 
 ## Hermeticity
 
-A cache is only as correct as its guarantee that the work read nothing outside its key. Bazel enforces it with OS-level sandboxing, local or remote. TurboRepo and Nx trust the declarations. Flows takes Skyframe's admission gate: a result is reusable across runs only with evidence that execution stayed inside its declared boundary. The shipped `StepBoundary` measures read sets and materializes declared outputs but cannot detect writes outside them, so its evidence is refused and cross-run admission stays closed; production hermetic execution is on the [contributor plan](/contributing), with Bazel's sandbox as the bar.
+A cache is only as correct as its guarantee that the work read nothing outside its key. Bazel enforces it with OS-level sandboxing, local or remote. TurboRepo and Nx trust the declarations.
+
+In Flows, the filesystem `StepBoundary.layer` alone keeps results local to one run. Adding [`WorkspaceSandbox.layerFileSystem()`](/api/engine-store#workspacesandbox) lets a sealed action with a hard boundary share its result when the workspace verifies reads and writes, the exact declared inputs match and there is no deviation. This verification covers the workspace transaction only.
+
+On a later run with the same key, the engine checks the inputs again. A [cache hit](/internals#cache-admission) restores the recorded outputs and returns the stored result without executing the body.
 
 ## What a build system does not keep
 

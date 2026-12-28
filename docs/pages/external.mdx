@@ -41,6 +41,7 @@ The honest positioning is an embeddable, Effect-native durable-execution toolkit
 | Journal redaction | one rule set at the single `payload` and `meta` encode chokepoint, with an opt-out; executable state is deliberately outside it |
 | Content addressing | canonical serialization, SHA-256 keys, engine-owned cache inputs, and run-local invocation keys |
 | Cache rows | first-writer-wins content-addressed results with run and sequence provenance |
+| Cross-run caching | With the filesystem `StepBoundary.layer` and `WorkspaceSandbox.layerFileSystem()`, eligible sealed actions can share results and restore outputs on a [verified cache hit](/internals#cache-admission). The filesystem boundary alone keeps results local to the run. |
 | Capability kernel | monotone capability sets, rules, attended and unattended grants, journal-backed decisions, guarded host layers |
 | Host bundles | Node, Bun, browser, and deterministic test adapters |
 | Durable primitives | SQL deferred completions and absolute clock rows, restart re-arming, wake recovery, the durable queue API, attached child flow wake-up |
@@ -64,7 +65,6 @@ The honest positioning is an embeddable, Effect-native durable-execution toolkit
 
 | Contract | What is missing |
 | --- | --- |
-| `StepBoundary` whole-tree detection | the shipped layer measures read sets and materializes declared outputs but cannot detect writes outside them, so its evidence is refused by the cache |
 | Cross-host liveness | `EngineStore.Options.isAlive` is application-supplied |
 | `RunCatalog` | a durable workspace run list and watch; static and memory implementations ship |
 | Browser Jujutsu | a typed unavailable implementation ships |
@@ -72,7 +72,7 @@ The honest positioning is an embeddable, Effect-native durable-execution toolkit
 
 ### Planned
 
-- Production hermetic action execution and output materialization for cross-run caching.
+- A jj-diff-backed `StepBoundary` for whole-tree write detection.
 - A packaged production layer composing database, migrations, journal stores, durable deferred and clock state, kernel, host, and engine. Partly shipped: the `@smthrs/flows/NodeRuntime` subpath packages the SQLite storage and engine composition, with `registerFlows` as its final startup phase. It stops at the host boundary: it installs neither `NodeHost.layer` nor the guarded `HostServices` kernel, so `Jj`, Effect `FileSystem`, and Effect `Crypto` stay requirements the host supplies, and `StepBoundary` and `WorkspaceSandbox` are caller arguments. It installs no process or signal handlers. Its application-source consumers in the repository are `examples/src/durable-layer.ts` and the production control executor in `packages/cli/src/NodeControl.ts`; the composition itself has a direct real-SQLite package gate at `packages/flows/test/NodeRuntime.test.ts`.
 - Automatic resume of abandoned runs: a gateway-level supervisor that notices a run whose owner died and *launches a process* for it. The supervision runtime in `@smthrs/gateway` is a noop, so a run whose owner died advances only once a process running the engine with that flow registered comes up; that process's own sweep then reclaims the row. See [implementation status](https://github.com/smithersai/flows/blob/main/docs/architecture/implementation-status.md#abandoned-runs-and-supervision).
 - Injectable seams for retry classification, shareability, and wait/wake. Cache-conflict verdicts and owner identity already have services; retry classification and shareability are still fixed engine behavior.

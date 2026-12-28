@@ -86,16 +86,17 @@ The verdict is durable too. A persisted `failed` attempt row replays by rethrowi
 
 ## Cache admission
 
-A cache key says an output is a function of some declarations. It cannot see a hidden file read or an undeclared network call. So the key alone never admits a row to the shared cache. Admission requires all of:
+A cache key says an output is a function of some declarations. It cannot see a hidden file read or an undeclared network call. So the key alone never admits a row to the shared cache. The engine checks all five conditions before recording a shared result.
 
-1. action tier `sealed`;
-2. `metadata` that decodes as `FileBoundary`;
-3. `boundaryMode: "hard"`;
-4. `prepare` and `settle` both succeeding;
-5. no expected-set deviation in the settle evidence;
-6. `wholeTreeWritesVerified: true` in that evidence.
+1. The action is `sealed`.
+2. Its `metadata` decodes as a `FileBoundary` with `boundaryMode: "hard"`.
+3. The read set names exact inputs. An unexpanded glob keeps the result local to the run.
+4. Both `prepare` and `settle` succeed, and the measured reads match the declaration.
+5. The evidence contains no deviation and includes both `wholeTreeWritesVerified: true` and `hermeticReadsVerified: true`.
 
-The filesystem boundary measures declared read sets and materializes declared outputs, and it cannot detect writes outside the declared sets. It therefore does not attest whole-tree verification, and its evidence is deliberately not admitted. A stronger boundary, such as a jj-diff-backed implementation, is Planned.
+The filesystem `StepBoundary.layer` measures declared inputs and captures outputs. Alone, it cannot observe writes outside the declared paths. With [`WorkspaceSandbox.layerFileSystem()`](/api/engine-store#workspacesandbox), `ActionPersistence` can record both proofs after the isolated workspace settles without a deviation.
+
+A later run must produce the same key. Before serving the hit, the engine measures the declared reads again. A stale read set causes a fresh execution. On a hit, `replayOutputs` restores the files before the engine returns the cached result.
 
 One near-miss is journalled rather than silent: when every gate passes but the read set fails verification, the run continues on its own result and a `cache-provenance` entry with action `unverified_read_set` explains the missing row.
 

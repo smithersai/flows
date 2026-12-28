@@ -73,7 +73,7 @@ If your own earlier commit in the current series is wrong, rewrite or squash the
 
 ### Planned
 
-Each of these closes a gap named in [External](/external). They are listed in dependency order. None has landed in full; `production-layer` has landed in part, as noted in its row.
+Each of these closes a gap named in [External](/external). They are listed in dependency order. The `production-layer` and `whole-tree-boundary` rows describe what has already landed and what remains.
 
 | Epic | Intended commits | Depends on |
 | --- | --- | --- |
@@ -83,7 +83,7 @@ Each of these closes a gap named in [External](/external). They are listed in de
 | `run-control` | a `RunControl` service journalling attributed pause, cancel, and hijack with actor and reason; the run-row columns; hijack as an alternative `RunControl` implementation | `injectable-seams` |
 | `quota-park` | an error-classification service that recognizes provider quota errors, parks with a wake time, and wakes through the durable clock | `injectable-seams` |
 | `pg-parity` | a `PgDatabase` layer; a `PGliteDatabase` layer; a dialect parameter on `Migrations.run`; the out-of-ladder statements ported; the journal and engine-store suites run against PGlite in CI | nothing |
-| `whole-tree-boundary` | a jj-diff-backed `StepBoundary` that attests whole-tree write verification; the first suite proving a cross-run cache hit is correct when granted | nothing |
+| `whole-tree-boundary` | Partly landed. [WorkspaceSandbox](/api/engine-store#workspacesandbox) already verifies the isolated workspace, and `SandboxedAction.test.ts` covers cross-run replay. A jj-diff-backed `StepBoundary` remains planned. | nothing |
 | `checkpoint` | a `Checkpoint` host capability, layer-gated with a browser noop; worktree-lane lifecycle | `injectable-seams` |
 | `continue-as-new` | a `Continued` terminal status closing a parent run; automatic lineage recording from ordinary execution; a restart-lineage fault case | `production-layer` |
 | `browser-sql-client` | a `DurableWriter`-backing SQL client layer for the browser, so the durable engine can *run* where it already bundles | nothing |

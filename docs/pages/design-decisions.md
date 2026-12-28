@@ -32,11 +32,11 @@ Cost: caller-owned object identities can be wrong. String identities are namespa
 
 ## D4. Cache admission requires evidence, not just a key
 
-A cache key says an output is a function of some declarations. It cannot see an undeclared file read or a network call. So the key alone never admits a row to the shared cache. Admission needs a sealed tier, a `FileBoundary` in `metadata`, `boundaryMode: "hard"`, a successful prepare and settle, no expected-set deviation, and an explicit `wholeTreeWritesVerified: true`.
+A cache key says an output is a function of some declarations. It cannot see an undeclared file read or a network call. [Cache admission](/internals#cache-admission) requires a sealed action with a hard file boundary, exact inputs that match the measured reads, successful preparation and settlement, and no deviation. The evidence must include both `wholeTreeWritesVerified: true` and `hermeticReadsVerified: true`.
 
 The alternative, admitting on the key, is what most build caches do and it is why they need hermetic sandboxes to be trustworthy.
 
-Cost: the production sandbox composition admits results only when it has this evidence. `WorkspaceSandbox` supplies whole-tree write evidence, so a sealed action with a hard boundary can enter the shared cache; the production-composition regression test pins that path. The filesystem-backed `StepBoundary.layer` alone still measures declared read sets and materializes declared outputs but cannot detect writes outside those sets, so its evidence is deliberately refused. A jj-diff-backed boundary that could attest is Planned. One near-miss is journalled rather than silent: when every gate passes but read-set verification fails, the run continues on its own result and a `cache-provenance` entry with action `unverified_read_set` explains the missing row.
+The filesystem `StepBoundary.layer` alone cannot detect writes outside the declared paths. With `WorkspaceSandbox`, the engine can verify both reads and writes in the workspace transaction. If the measured inputs disagree with the declaration, the run keeps its own result and a `cache-provenance` entry with action `unverified_read_set` explains the missing row.
 
 ## D5. Host access is closed and decorated
 
