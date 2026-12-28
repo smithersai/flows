@@ -35,6 +35,22 @@ it("repeated observations of the same path create only one dependency", () => {
   expect(decide({ paths: ["a", "a", "a"], declaredBy: { a: "build" } }))
     .toMatchObject({ _tag: "Reorder", dependsOn: ["build"] })
 })
+it("one writer can explain several distinct paths", () => {
+  expect(decide({ paths: ["a", "b"], declaredBy: { a: "build", b: "build" } }))
+    .toMatchObject({ _tag: "Reorder", dependsOn: ["build"] })
+})
+it("collects each writer once before considering a shared deviation", () => {
+  expect(decide({
+    paths: ["c", "a", "b", "c"],
+    declaredBy: { a: "copy", b: "build", c: "build" },
+    alsoDeviatedBy: ["peer"]
+  })).toMatchObject({ _tag: "Reorder", dependsOn: ["build", "copy"] })
+})
+it("requires an explicit declaration for a filename that matches an inherited property", () => {
+  expect(decide({ paths: ["constructor"] })._tag).toBe("Fail")
+  expect(decide({ paths: ["constructor"], declaredBy: { constructor: "build" } }))
+    .toMatchObject({ _tag: "Reorder", dependsOn: ["build"] })
+})
 it("a partial declaration alone cannot explain a multi-path deviation", () => {
   const result = decide({ paths: ["owned", "new"], declaredBy: { owned: "render" } })
   expect(result).toMatchObject({ _tag: "Fail", reason: expect.stringContaining("owned, new") })

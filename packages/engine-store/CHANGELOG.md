@@ -10,6 +10,8 @@
 
 ### Fixed
 
+- Reorder a deviating step when another node declares several of its paths.
+  Each dependency appears once, even if it explains multiple writes.
 - Required explicit whole-tree write verification before admitting a sealed
   result to the cross-run cache.
 - Quarantined corrupt boundary evidence off succeeded attempt rows after

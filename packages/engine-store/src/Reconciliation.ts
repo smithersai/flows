@@ -182,14 +182,13 @@ export const layer = (service: Service): Layer.Layer<Reconciliation> => Layer.su
  */
 export const makeDefault = (): Service => ({
   onDeviation: Effect.fn("Reconciliation.onDeviation")((deviation) => {
-    const discovered = [
-      ...new Set(
-        deviation.paths
-          .map((path) => deviation.declaredBy[path])
-          .filter((owner): owner is string => owner !== undefined && owner !== deviation.nodeId)
-      )
-    ]
-    if (discovered.length > 0 && discovered.length === new Set(deviation.paths).size) {
+    const owners = deviation.paths
+      .filter((path) => Object.hasOwn(deviation.declaredBy, path))
+      .map((path) => deviation.declaredBy[path])
+      .filter((owner): owner is string => owner !== undefined && owner !== deviation.nodeId)
+    // Check every path before deduplicating dependencies. One node can declare several writes.
+    if (owners.length > 0 && owners.length === deviation.paths.length) {
+      const discovered = [...new Set(owners)]
       return Effect.succeed<Verdict>({
         _tag: "Reorder",
         dependsOn: discovered,
