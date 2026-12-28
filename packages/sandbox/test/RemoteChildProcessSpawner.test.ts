@@ -8,6 +8,95 @@ import * as RemoteChildProcessSpawner from "../src/RemoteChildProcessSpawner/ind
 const reason = (error: unknown): string =>
   error instanceof PlatformError.PlatformError ? error.reason._tag : `not a PlatformError: ${String(error)}`
 
+describe("RemoteChildProcessSpawner handle liveness", () => {
+  it.effect.each(["before", "after"] as const)(
+    "reports isRunning false when the process scope closes %s the exit observer starts",
+    (timing) =>
+      Effect.gen(function*() {
+        const provider = RemoteChildProcessSpawner.TestRemote.make({ scripts: { pending: { pending: true } } })
+
+        const observed = yield* (
+          Effect.gen(function*() {
+            const spawner = yield* ChildProcessSpawner
+            const scope = yield* Scope.make()
+            const handle = yield* spawner.spawn(ChildProcess.make("pending")).pipe(
+              Effect.provideService(Scope.Scope, scope)
+            )
+            if (timing === "after") yield* Effect.yieldNow
+            const open = yield* handle.isRunning
+            yield* Scope.close(scope, Exit.void)
+            return { open, closed: yield* handle.isRunning }
+          }).pipe(Effect.provide(RemoteChildProcessSpawner.layer(provider)))
+        )
+
+        expect(observed).toEqual({ open: true, closed: false })
+      })
+  )
+
+  it.effect("reports isRunning false after the provider's exit observation dies", () =>
+    Effect.gen(function*() {
+      const provider = RemoteChildProcessSpawner.Provider.of({
+        session: "exit-defect",
+        open: () => Effect.void,
+        spawn: () =>
+          Effect.succeed({
+            stdout: Stream.empty,
+            stderr: Stream.empty,
+            exitCode: Effect.die("sdk bug")
+          })
+      })
+
+      const observed = yield* (
+        Effect.gen(function*() {
+          const spawner = yield* ChildProcessSpawner
+          const handle = yield* spawner.spawn(ChildProcess.make("exit-defect"))
+          const exit = yield* Effect.exit(handle.exitCode)
+          return { exit, running: yield* handle.isRunning }
+        }).pipe(Effect.scoped, Effect.provide(RemoteChildProcessSpawner.layer(provider)))
+      )
+
+      expect(Exit.isFailure(observed.exit)).toBe(true)
+      if (!Exit.isFailure(observed.exit)) return
+      expect(observed.exit.cause.reasons).toEqual([expect.objectContaining({ _tag: "Die", defect: "sdk bug" })])
+      expect(observed.running).toBe(false)
+    }))
+})
+
+describe("RemoteChildProcessSpawner script lookup", () => {
+  it.effect.each(["constructor", "toString"])("answers an unscripted %s as a missing command", (name) =>
+    Effect.gen(function*() {
+      const provider = RemoteChildProcessSpawner.TestRemote.make({ scripts: {} })
+
+      const result = yield* (
+        Effect.gen(function*() {
+          const spawner = yield* ChildProcessSpawner
+          const command = ChildProcess.make(name)
+          return {
+            stderr: yield* Stream.mkString(spawner.streamString(command, { includeStderr: true })),
+            exitCode: yield* spawner.exitCode(command)
+          }
+        }).pipe(Effect.provide(RemoteChildProcessSpawner.layer(provider)))
+      )
+
+      expect(result).toEqual({ stderr: `command not found: ${name}\n`, exitCode: 127 })
+    }))
+
+  it.effect("still runs an explicitly scripted constructor command", () =>
+    Effect.gen(function*() {
+      const provider = RemoteChildProcessSpawner.TestRemote.make({
+        scripts: { constructor: { stdout: "scripted" } }
+      })
+
+      const output = yield* (
+        Effect.flatMap(ChildProcessSpawner, (spawner) => spawner.string(ChildProcess.make("constructor"))).pipe(
+          Effect.provide(RemoteChildProcessSpawner.layer(provider))
+        )
+      )
+
+      expect(output).toBe("scripted")
+    }))
+})
+
 describe("RemoteChildProcessSpawner", () => {
   it.effect("adapts a scripted command through the spawner's buffered helper", () =>
     Effect.gen(function*() {

@@ -145,19 +145,20 @@ const handleOf = (
     const stdout = outputStream(rawStdout, options.stdout)
     const stderr = outputStream(rawStderr, options.stderr)
     const completed = yield* Deferred.make<ExitCode, PlatformError.PlatformError>()
-    // Either settlement of the provider's exit observation — a code or a
-    // failure — means the remote process is gone, so both clear `running`:
-    // a handle whose exit could not be read must not keep reporting itself
-    // as a live process.
+    // The process's lifetime is its scope, so `running` clears when that scope
+    // closes, including before the observer fiber below has started.
+    const markExited = Effect.sync(() => {
+      running = false
+    })
+    yield* Effect.addFinalizer(() => markExited)
+    // Every settlement of the provider's exit observation (a code, a failure,
+    // a defect or an interruption) means this side no longer holds a live
+    // process, so all of them clear `running`: a handle whose exit could not be
+    // read must not keep reporting itself as a live process.
     const observeExit = process.exitCode.pipe(
-      Effect.mapError((error) => {
-        running = false
-        return platformError("exitCode", command)(error)
-      }),
-      Effect.map((code) => {
-        running = false
-        return ExitCode(code)
-      })
+      Effect.mapError(platformError("exitCode", command)),
+      Effect.map((code) => ExitCode(code)),
+      Effect.ensuring(markExited)
     )
     // Observe completion independently of whether a caller awaits `exitCode`.
     // The Deferred memoizes the one provider observation for every waiter, and

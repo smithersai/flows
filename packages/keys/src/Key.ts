@@ -10,8 +10,9 @@
  * happened to produce.
  *
  * The `key1_` prefix is a version marker. A future derivation gets `key2_`,
- * and both remain decodable, so a stored key never becomes ambiguous about
- * which scheme produced it.
+ * and `Schema.toType(Key)` validates both without changing them, so a stored
+ * key never becomes ambiguous about which scheme produced it. Decoding with
+ * `Key` itself always derives a new key, even from a string that is one.
  *
  * @since 0.1.0
  */
@@ -27,7 +28,7 @@ import * as SchemaGetter from "effect/SchemaGetter"
  * The pattern accepts any version marker, not just `key1_`: the marker exists
  * so a stored key from a future derivation scheme stays readable, and a
  * pattern anchored to one version would refuse exactly the keys the marker
- * promises to keep decodable. Only decoding — deriving a fresh key from a
+ * promises to keep readable. Only decoding — deriving a fresh key from a
  * value — is pinned to the current scheme.
  *
  * @private
@@ -54,6 +55,9 @@ export type Key = typeof Key.Type
  * The input is serialized with RFC 8785 canonical JSON and hashed through
  * the injected Effect `Crypto` service. Decoding therefore requires `Crypto`.
  * The key cannot be encoded back into the value that produced it.
+ *
+ * Decoding always derives, so a stored key passed through this schema is hashed
+ * again. Validate stored keys with `Schema.toType(Key)` instead.
  *
  * @category transformations
  * @since 0.1.0

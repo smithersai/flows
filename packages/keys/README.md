@@ -38,4 +38,17 @@ const key = Effect.runSync(
 console.log(key) // key1_ followed by 64 lowercase hex digits
 ```
 
+To read a stored key back, validate it with `Schema.toType(Key)`. Decoding with
+`Key` itself always derives a new key, so it would hash the stored string and
+return a different one.
+
+```ts
+import { Key } from "@smthrs/keys"
+import { Schema } from "effect"
+
+const StoredRow = Schema.Struct({ key: Schema.toType(Key) })
+const row = Schema.decodeUnknownSync(StoredRow)({ key: `key1_${"a".repeat(64)}` })
+console.log(row.key) // the stored key, unchanged
+```
+
 See the [keys reference](../../docs/pages/api/keys.md).

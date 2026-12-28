@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process"
 import { createRequire } from "node:module"
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
-import { dirname, resolve } from "node:path"
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
 
@@ -41,6 +41,14 @@ for (const file of filesWithExtension(resolve(packageRoot, "dist/cjs"), ".js")) 
       "$1.js$2"
     )
   )
+}
+
+// The declarations need a copy beside the CommonJS output: `dist/cjs/package.json`
+// is what makes TypeScript read them as CommonJS for `require` consumers.
+for (const extension of [".d.ts", ".d.ts.map"]) {
+  for (const file of filesWithExtension(resolve(packageRoot, "dist/esm"), extension)) {
+    copyFileSync(file, resolve(packageRoot, "dist/cjs", relative(resolve(packageRoot, "dist/esm"), file)))
+  }
 }
 
 mkdirSync(resolve(packageRoot, "dist/cjs"), { recursive: true })

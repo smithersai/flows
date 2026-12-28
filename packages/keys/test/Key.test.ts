@@ -2,6 +2,7 @@
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
 import { Crypto, Effect, Layer, PlatformError, Schema } from "effect"
+import { createHash } from "node:crypto"
 import { describe, expect, it } from "vitest"
 import * as Keys from "../src/index.ts"
 
@@ -25,6 +26,19 @@ describe("Key", () => {
   it("keeps distinct JSON values distinct", () => {
     expect(decode({ value: 1 })).not.toBe(decode({ value: "1" }))
     expect(decode([1, 2])).not.toBe(decode([2, 1]))
+  })
+
+  it("pins the persisted wire format", () => {
+    // Stored keys outlive the code that derived them. If a literal here has to
+    // change, the derivation changed and needs a new version marker.
+    expect(decode({})).toBe("key1_44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a")
+    expect(decode([])).toBe("key1_4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945")
+  })
+
+  it("hashes exactly the UTF-8 bytes of the canonical document", () => {
+    const document = "{\"a\":{\"c\":\"é\",\"d\":1},\"b\":\"日本\"}"
+    const digest = createHash("sha256").update(document, "utf8").digest("hex")
+    expect(decode({ b: "日本", a: { d: 1, c: "é" } })).toBe(`key1_${digest}`)
   })
 
   it("produces a validated versioned key", () => {
@@ -141,14 +155,23 @@ describe("Key", () => {
   })
 
   it("decodes stored keys with single and multi-digit versions", () => {
-    // The module docblock: "A future derivation gets `key2_`, and both remain
-    // decodable, so a stored key never becomes ambiguous about which scheme
-    // produced it." The storage pattern therefore accepts any version marker,
+    // The module docblock promises that `Schema.toType(Key)` validates keys of
+    // every version unchanged, so a stored key never becomes ambiguous about
+    // which scheme produced it. The storage pattern accepts any version marker,
     // while fresh derivation stays pinned to `key1_`.
     for (const version of [2, 10, 101]) {
       const stored = `key${version}_${"a".repeat(64)}`
       expect(Schema.decodeUnknownSync(Schema.toType(Keys.Key))(stored)).toBe(stored)
     }
+  })
+
+  it("preserves a stored key through toType but rehashes it through Key", () => {
+    const stored = decode({ operation: "compile" })
+    const StoredRow = Schema.Struct({ key: Schema.toType(Keys.Key) })
+    expect(Schema.decodeUnknownSync(StoredRow)({ key: stored })).toEqual({ key: stored })
+    // `Key` accepts any JSON value, and a key's string is just another one:
+    // decoding it derives the key of that string.
+    expect(decode(stored)).not.toBe(stored)
   })
 
   it("still refuses a key with no version at all", () => {

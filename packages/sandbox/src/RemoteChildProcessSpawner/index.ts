@@ -21,12 +21,13 @@
  * - **No signals.** A remote process ends by closing its scope, which runs the
  *   provider's cancellation finalizer; there is no signal to deliver, so `kill`
  *   fails rather than pretending to have delivered one.
- * - **No process identity.** `pid` is a module counter, not a pid on either
- *   side of the seam, and `unref` is a no-op: this process holds no reference to
- *   a remote one. `isRunning` answers from what this side has observed, not from
- *   the remote process table — nothing pushes an exit across the seam, so it
- *   turns `false` when a caller observes `exitCode` rather than when the remote
- *   process actually ends.
+ * - **No process identity.** `pid` is a counter scoped to one spawner layer, not
+ *   a pid on either side of the seam, so handles from different layers can share
+ *   one. `unref` is a no-op: this process holds no reference to a remote one.
+ *   `isRunning` answers from what this side has observed, not from the remote
+ *   process table. A scoped background fiber observes the provider's `exitCode`,
+ *   so it turns `false` when that observation settles, whether or not a caller
+ *   awaits the handle's `exitCode`, and when the process's scope closes.
  * - **No pipeline routing between processes.** A `PipedCommand` is rendered
  *   into the single command line the remote side parses, so the `|` reaches the
  *   remote shell rather than this adapter. A non-default `from` or `to` cannot
