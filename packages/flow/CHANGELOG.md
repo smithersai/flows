@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Fixed a deadlock when an action awaits an unresolved deferred inside `DurableDeferred.into`.
+- Kept nested wait registrations and recorded interruptions visible to the parent flow.
 - Recorded durable queue handler outcomes in a child span and warned on failure without exposing handler errors.
 
 - Honored numeric and bigint zero thresholds for durable sleeps. Zero durations still return immediately.

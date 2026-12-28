@@ -24,7 +24,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Action, DurableDeferred, Flow, FlowRuntime } from "@smthrs/flow"
 import { Node } from "@smthrs/plan"
-import { Deferred, Effect, Schema } from "effect"
+import { Deferred, Effect, Option, Schema } from "effect"
 import type * as Crypto from "effect/Crypto"
 import { withCrypto } from "./Crypto.ts"
 import { layerMemory, makeInstance } from "./MemoryFlowRuntime.ts"
@@ -89,6 +89,24 @@ describe("an action that awaits a durable deferred on the flow's own instance", 
       expect(typeof result === "string" ? result : result._tag).toBe("Suspended")
       expect(instance.suspended).toBe(true)
     }))
+
+  it.live("into suspends inside an enclosing action without waiting on its caller", () => {
+    const instance = makeInstance(Host, "nested-suspension-into")
+    const target = DurableDeferred.make("nested-suspension/target", { success: Schema.String })
+    return Effect.gen(function*() {
+      const runtime = yield* FlowRuntime.FlowRuntime
+      const result = yield* settlement(
+        Flow.intoResult(Flow.wrapActionResult(DurableDeferred.into(DurableDeferred.await(gate), target), () => false))
+      )
+      expect(typeof result === "string" ? result : result._tag).toBe("Suspended")
+      expect(instance.suspended).toBe(true)
+      expect(instance.actionState.count).toBe(0)
+      expect(Option.isNone(yield* runtime.deferredResult(target))).toBe(true)
+    }).pipe(
+      Effect.provideService(FlowRuntime.FlowInstance, instance),
+      Effect.provide(layerMemory)
+    )
+  })
 
   it.live("still holds a suspension for a sibling action that is still running", () =>
     Effect.gen(function*() {

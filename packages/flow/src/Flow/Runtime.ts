@@ -142,12 +142,11 @@ export const wrapActionResult = <A, E, R>(
   Effect.contextWith((context: Context.Context<FlowInstance>) => {
     const instance = Context.get(context, FlowInstance)
     const enclosing = Context.getUnsafe(context, EnclosingActions)
-    // How many of the regions counted on this instance are this one's own
-    // ancestors, and so how many of them will still be open once every sibling
-    // has settled.
-    let ancestors = 0
-    for (const open of enclosing) if (open === instance) ancestors++
     const state = instance.actionState
+    // DurableDeferred.into copies the instance but shares the action counter
+    // and latch. Count every ancestor contributing to this same counter.
+    let ancestors = 0
+    for (const open of enclosing) if (open.actionState === state) ancestors++
     if (state.count === 0) state.latch.closeUnsafe()
     state.count++
     return Effect.onExit(

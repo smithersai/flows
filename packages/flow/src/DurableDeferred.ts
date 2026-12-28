@@ -227,6 +227,9 @@ export const into: {
       (context: Context.Context<FlowRuntime | FlowInstance>) => {
         const engine = Context.get(context, FlowRuntime)
         const parentInstance = Context.get(context, FlowInstance)
+        // Even runtimes that initialize registrations lazily must see nested
+        // waits on the parent before the deferred result is read.
+        parentInstance.awaitedDeferreds ??= new Set()
         const instance = { ...parentInstance }
         return Effect.onExit(
           Effect.provideService(effect, FlowInstance, instance),
@@ -246,6 +249,11 @@ export const into: {
                 // cause forever instead of the real completion.
                 if (instance.suspended) {
                   parentInstance.suspended = true
+                }
+                // Preserve a recorded interruption from await. External
+                // cancellation alone leaves this flag unset.
+                if (instance.interrupted) {
+                  parentInstance.interrupted = true
                 }
                 return
               } else if (interrupts.length > 0) {

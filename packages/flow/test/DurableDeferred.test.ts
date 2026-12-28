@@ -131,6 +131,43 @@ describe("DurableDeferred", () => {
     }).pipe(Effect.provide(layerWired(Layer.empty)))
   })
 
+  effect("into shares registrations with the parent before each deferred read", () => {
+    const host = Flow.make("DurableDeferred/into-registration", { payload: {}, body: () => Node.succeed(undefined) })
+    const instance = makeInstance(host, "into-registration")
+    const next = DurableDeferred.make("DurableDeferred/Next", { success: Schema.String, error: Schema.String })
+    const target = DurableDeferred.make("DurableDeferred/Target", { success: Schema.String, error: Schema.String })
+    return Effect.gen(function*() {
+      const runtime = yield* FlowRuntime.FlowRuntime
+      const reads: Array<Array<string>> = []
+      const observed = FlowRuntime.FlowRuntime.of({
+        ...runtime,
+        deferredResult: (deferred) => {
+          reads.push(Array.from(instance.awaitedDeferreds ?? []))
+          return runtime.deferredResult(deferred)
+        }
+      })
+      yield* runtime.deferredDone(Gate, {
+        flowName: host._tag,
+        executionId: instance.executionId,
+        deferredName: Gate.name,
+        exit: Exit.succeed("ready")
+      })
+      expect(instance.awaitedDeferreds).toBeUndefined()
+      yield* DurableDeferred.into(DurableDeferred.await(Gate), next).pipe(
+        Effect.provideService(FlowRuntime.FlowRuntime, observed)
+      )
+      const registrations = instance.awaitedDeferreds
+      yield* DurableDeferred.into(DurableDeferred.await(next), target).pipe(
+        Effect.provideService(FlowRuntime.FlowRuntime, observed)
+      )
+      expect(reads).toEqual([[Gate.name], [Gate.name, next.name]])
+      expect(instance.awaitedDeferreds).toBe(registrations)
+    }).pipe(
+      Effect.provideService(FlowRuntime.FlowInstance, instance),
+      Effect.provide(layerWired(Layer.empty))
+    )
+  })
+
   effect("tokenFromPayload derives the same token as the running instance", () => {
     const flow = Flow.make("DurableDeferred/token-payload", {
       payload: { id: Schema.String },
@@ -263,6 +300,32 @@ describe("DurableDeferred", () => {
     }).pipe(Effect.provide(layer))
   })
 
+  effect("into propagates a recorded interruption without completing its target", () => {
+    const host = Flow.make("DurableDeferred/into-interrupt", { payload: {}, body: () => Node.succeed(undefined) })
+    const target = DurableDeferred.make("DurableDeferred/Target", { success: Schema.String, error: Schema.String })
+    const instance = makeInstance(host, "into-interrupt")
+    return Effect.gen(function*() {
+      const runtime = yield* FlowRuntime.FlowRuntime
+      yield* runtime.deferredDone(Gate, {
+        flowName: host._tag,
+        executionId: instance.executionId,
+        deferredName: Gate.name,
+        exit: Exit.failCause(Cause.interrupt(1))
+      })
+      const result = yield* Flow.intoResult(DurableDeferred.into(DurableDeferred.await(Gate), target))
+      expect(instance.interrupted).toBe(true)
+      expect(instance.suspended).toBe(false)
+      expect(result._tag).toBe("Complete")
+      if (result._tag === "Complete") {
+        expect(Exit.isFailure(result.exit) && Cause.hasInterruptsOnly(result.exit.cause)).toBe(true)
+      }
+      expect(Option.isNone(yield* runtime.deferredResult(target))).toBe(true)
+    }).pipe(
+      Effect.provideService(FlowRuntime.FlowInstance, instance),
+      Effect.provide(layerWired(Layer.empty))
+    )
+  })
+
   effect("into drops interrupt reasons from a mixed cause and records the failure", () => {
     const Mixed = DurableDeferred.make("DurableDeferred/Mixed", {
       success: Schema.Number,
@@ -339,6 +402,7 @@ describe("DurableDeferred", () => {
           ))
           yield* entered.await
           yield* Fiber.interrupt(awaiter)
+          expect((yield* FlowRuntime.FlowInstance).interrupted).toBe(false)
           // The interrupted awaiter must not have recorded anything durable —
           // an empty-cause failure here would win first-writer-wins and
           // permanently poison every replay of this deferred.

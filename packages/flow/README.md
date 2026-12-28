@@ -295,6 +295,11 @@ const clock = DurableClock.make({ name: "cooldown", duration: "2 days" })
 
 ### DurableDeferred — external completion
 
+If the effect passed to `DurableDeferred.into` waits on an unresolved deferred,
+the flow suspends and the target stays pending. Inside an action, the wait
+allows sibling actions to finish without waiting for its own caller. A recorded
+interruption propagates to the parent flow and leaves the target pending.
+
 ```ts
 import { DurableDeferred } from "@smthrs/flow"
 import { Effect, Exit, Schema } from "effect"
