@@ -6,6 +6,7 @@
  * @since 4.0.0
  */
 import { Flow, FlowRuntime } from "@smthrs/flow"
+import * as Cause from "effect/Cause"
 import * as Crypto from "effect/Crypto"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -14,7 +15,7 @@ import * as FiberMap from "effect/FiberMap"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import type * as Scope from "effect/Scope"
+import * as Scope from "effect/Scope"
 import type { Encoded } from "./Encoded.ts"
 import { makeInstance } from "./FlowInstance.ts"
 import { makeUnsafe } from "./make.ts"
@@ -196,12 +197,33 @@ export const layerMemory: Layer.Layer<FlowRuntime.FlowRuntime> = Layer.effect(Fl
       // the same posture for a run that wakes where its flow is unknown.
       const entry = flows.get(state.instance.flow._tag)?.at(-1)
       if (entry === undefined) return
-      const instance = makeInstance(state.instance.flow, state.instance.executionId)
-      instance.interrupted = state.instance.interrupted
-      state.instance = instance
+      // A child with CaptureDefects disabled can fail without producing a
+      // Result. Its waiting parents must still join that failure.
+      const notifyParents = (settled: Exit.Exit<Flow.Result<unknown, unknown>>) => {
+        if (Exit.isSuccess(settled) && settled.value._tag === "Suspended") return Effect.void
+        return Effect.forEach(
+          parents.get(executionId) ?? [],
+          (parent) => executions.get(parent)?.waitingChildren.has(executionId) ? wake(parent) : Effect.void,
+          { discard: true }
+        )
+      }
       state.waitingChildren.clear()
       state.waitingDeferreds.clear()
       delete state.waking
+      if (state.instance.interrupted && exit?._tag === "Success") {
+        // A parked round kept its scope open. Close it with the cancellation
+        // directly so SuspendOnFailure cannot park the round again.
+        const cancelled = Exit.interrupt()
+        state.fiber = yield* Scope.close(state.instance.scope, cancelled).pipe(
+          Effect.as(new Flow.Complete({ exit: cancelled })),
+          Effect.onExit(notifyParents),
+          Effect.forkIn(entry.scope)
+        )
+        return
+      }
+      const instance = makeInstance(state.instance.flow, state.instance.executionId)
+      instance.interrupted = state.instance.interrupted
+      state.instance = instance
       state.fiber = yield* entry.execute(state.payload, state.instance.executionId).pipe(
         // Runs as the forked body fiber's first instruction: it hands
         // `interrupt` the fiber the body runs in, and it answers a
@@ -239,14 +261,7 @@ export const layerMemory: Layer.Layer<FlowRuntime.FlowRuntime> = Layer.effect(Fl
           }
           return Effect.succeed(result)
         }),
-        Effect.tap((result) => {
-          if (result._tag === "Suspended") return Effect.void
-          return Effect.forEach(
-            parents.get(executionId) ?? [],
-            (parent) => executions.get(parent)?.waitingChildren.has(executionId) ? wake(parent) : Effect.void,
-            { discard: true }
-          )
-        }),
+        Effect.onExit(notifyParents),
         Effect.forkIn(entry.scope)
       )
     })
@@ -373,13 +388,20 @@ export const layerMemory: Layer.Layer<FlowRuntime.FlowRuntime> = Layer.effect(Fl
       }),
       // Untraced because interruption is coordinated from recursive execution.
       interruptUnsafe: Effect.fnUntraced(function*(_flow, executionId) {
+        executionId = latest(executionId)
         const state = executions.get(executionId)
         if (!state) return
         state.instance.interrupted = true
         // `execute` installs the state and synchronously starts `resume`
         // before it can return its execution id. `resume` assigns this fiber
         // without yielding, so every publicly observable execution has one.
-        yield* Fiber.interrupt(state.fiber!)
+        const fiber = state.fiber!
+        const exit = fiber.pollUnsafe()
+        if (exit === undefined) {
+          yield* Fiber.interrupt(fiber)
+        } else if (Exit.isSuccess(exit) && exit.value._tag === "Suspended") {
+          yield* resume(executionId)
+        }
       }),
       resume(_flow, executionId) {
         return resume(latest(executionId))
@@ -420,7 +442,10 @@ export const layerMemory: Layer.Layer<FlowRuntime.FlowRuntime> = Layer.effect(Fl
           Flow.intoResult,
           Effect.provideService(FlowRuntime.FlowInstance, actionInstance),
           Effect.onExit((exit) => {
-            state.exit = exit
+            // Cancelling a dispatch leaves no answer for that key and attempt.
+            if (!Exit.isFailure(exit) || !Cause.hasInterruptsOnly(exit.cause)) {
+              state.exit = exit
+            }
             return Effect.void
           }),
           Effect.ensuring(Effect.sync(() => {

@@ -77,18 +77,22 @@ const program = Effect.gen(function*() {
 In memory, `discard: true` returns the original execution ID while the
 engine follows handoffs. Polling an individual round still reports that
 round’s result. A deferred that completes during suspension wakes the
-parked run, and a child that finishes or hands off wakes each waiting
-parent.
+parked run. A child that finishes, hands off, or propagates a defect
+wakes each waiting parent. Both `interrupt` and `interruptUnsafe` follow
+discarded handoffs to the active round. Cancelling a parked round closes
+its flow scope and records a `Complete` result with an interrupt cause.
+An interrupted action dispatch leaves its key and attempt available for
+a subsequent invocation.
 
 ### FlowProxy / FlowProxyServer — derived transports
 
 ```ts
 import { FlowProxy, FlowProxyServer } from "@smthrs/engine"
 import { Layer } from "effect"
-import { HttpApi } from "effect/unstable/http"
+import { HttpApi } from "effect/unstable/httpapi"
 import { RpcServer } from "effect/unstable/rpc"
 
-declare const Review: import("@smthrs/engine").Flow.Any
+declare const Review: import("@smthrs/flow").Flow.Any
 
 // Each flow derives Execute / Discard / Resume endpoints
 // (ConvertRpcs / ConvertHttpApi describe the derived types).

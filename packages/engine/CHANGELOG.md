@@ -31,6 +31,9 @@
 
 ### Fixed
 
+- Woke waiting parents when an in-memory child propagates a defect.
+- Settled cancellation of parked runs and routed forced shutdown through discarded handoffs.
+- Allowed a keyed action to run again after its dispatch was interrupted.
 - Continued discarded handoffs in memory with the original round budget.
 - Woke waiting parents across child handoffs and kept deferred completions that arrived during suspension.
 - Kept clock and deferred names distinct when execution IDs or names contain slashes.
