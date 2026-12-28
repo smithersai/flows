@@ -63,23 +63,26 @@ describe("RemoteChildProcessSpawner handle liveness", () => {
 })
 
 describe("RemoteChildProcessSpawner script lookup", () => {
-  it.effect.each(["constructor", "toString"])("answers an unscripted %s as a missing command", (name) =>
-    Effect.gen(function*() {
-      const provider = RemoteChildProcessSpawner.TestRemote.make({ scripts: {} })
+  it.effect.each(["constructor", "toString"])(
+    "answers an unscripted %s as a missing command",
+    (name) =>
+      Effect.gen(function*() {
+        const provider = RemoteChildProcessSpawner.TestRemote.make({ scripts: {} })
 
-      const result = yield* (
-        Effect.gen(function*() {
-          const spawner = yield* ChildProcessSpawner
-          const command = ChildProcess.make(name)
-          return {
-            stderr: yield* Stream.mkString(spawner.streamString(command, { includeStderr: true })),
-            exitCode: yield* spawner.exitCode(command)
-          }
-        }).pipe(Effect.provide(RemoteChildProcessSpawner.layer(provider)))
-      )
+        const result = yield* (
+          Effect.gen(function*() {
+            const spawner = yield* ChildProcessSpawner
+            const command = ChildProcess.make(name)
+            return {
+              stderr: yield* Stream.mkString(spawner.streamString(command, { includeStderr: true })),
+              exitCode: yield* spawner.exitCode(command)
+            }
+          }).pipe(Effect.provide(RemoteChildProcessSpawner.layer(provider)))
+        )
 
-      expect(result).toEqual({ stderr: `command not found: ${name}\n`, exitCode: 127 })
-    }))
+        expect(result).toEqual({ stderr: `command not found: ${name}\n`, exitCode: 127 })
+      })
+  )
 
   it.effect("still runs an explicitly scripted constructor command", () =>
     Effect.gen(function*() {
@@ -154,9 +157,8 @@ describe("RemoteChildProcessSpawner", () => {
           })
       })
       const options = { cwd: "/workspace/a directory", env: { MODE: "test value", EMPTY: "" } }
-      yield* Effect.flatMap(ChildProcessSpawner, (spawner) =>
-        spawner.exitCode(ChildProcess.make("run", [], options))
-      ).pipe(Effect.provide(RemoteChildProcessSpawner.layer(provider)))
+      yield* Effect.flatMap(ChildProcessSpawner, (spawner) => spawner.exitCode(ChildProcess.make("run", [], options)))
+        .pipe(Effect.provide(RemoteChildProcessSpawner.layer(provider)))
       expect(observed).toEqual([{ command: "run", options }])
     }))
 
