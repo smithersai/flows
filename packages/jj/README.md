@@ -65,46 +65,36 @@ renaming either invalidates recorded runs.
 
 ## Browser
 
-A tab cannot spawn the `jj` binary. What it can do is run **jj-lib itself** —
-the real one, pinned at v0.44.0 via the `vendor/jj` submodule — compiled to
-`wasm32-wasip1` and fed a filesystem. `BrowserJj.layer` does exactly that: a
-small Rust crate (`crates/flows-jj`) exposes the six `Jj` contract operations
-from jj-lib, and a hand-written WASI preview1 shim in this package routes
-every filesystem syscall to the same virtual-FS slice `BrowserFileSystem` is
-mounted on (ZenFS in production, `node:fs` in tests). All six operations work:
-`snapshot`, `restore`, `diff`, `workspaceAdd`, `workspaceForget`, `status` —
-real change ids, a real op log, repos that survive a reload.
+`BrowserJj.layer` runs jj-lib v0.44.0 compiled to `wasm32-wasip1`. The WASI
+preview1 shim routes filesystem calls to the synchronous filesystem you supply.
+The package exports the checked-in module at `@smthrs/jj/wasm/flows_jj.wasm`.
+Your page loads the asset and passes the raw bytes or a compiled
+`WebAssembly.Module` to the layer.
 
-Like `BrowserFileSystem`, the layer is a **function**: the page owns the
-filesystem mount and the wasm bytes, so both arrive as arguments. The library
-never fetches — hand it a compiled `WebAssembly.Module` or the raw bytes.
+This Vite example uses `?url` to get the asset URL. With other bundlers, copy
+the module to your static assets and use its URL instead. Serve the file as
+`application/wasm` for streaming compilation.
 
 ```ts
 import { Jj } from "@smthrs/jj"
 import * as BrowserJj from "@smthrs/jj/browser/BrowserJj"
+import wasmUrl from "@smthrs/jj/wasm/flows_jj.wasm?url"
 import { configureSingle, fs } from "@zenfs/core"
 import { IndexedDB } from "@zenfs/dom"
 import { Effect } from "effect"
 
 await configureSingle({ backend: IndexedDB })
-// wasmUrl: however your bundler serves this package's wasm/flows_jj.wasm
 const wasm = await WebAssembly.compileStreaming(fetch(wasmUrl))
 
 const program = Effect.gen(function*() {
   const jj = yield* Jj
   return yield* jj.status()
 }).pipe(Effect.provide(BrowserJj.layer({ fs, wasm })))
+
+console.log(await Effect.runPromise(program))
 ```
 
-The wasm artifact ships in the package at `wasm/flows_jj.wasm`; how it becomes
-a URL is the bundler's business (Vite: `?url` import, or copy it as an asset).
-It is rebuilt reproducibly with `pnpm run build:wasm` in this package, which
-drives `crates/flows-jj/build-wasm.mjs` (`cargo build --release --target
-wasm32-wasip1` + copy). Reproducible means per host triple: cargo builds
-build scripts for the host, which puts the host triple into every symbol
-hash, so the committed bytes are the `x86_64-unknown-linux-gnu` build that CI
-reproduces. The script refuses to run on another host and prints the
-container command that produces those bytes anywhere.
+An empty mount should report `The working copy has no changes.`
 
 **Durability is the mount's job, not this layer's.** ZenFS fronts OPFS or
 IndexedDB with a synchronous mirror and writes back asynchronously — that sync
@@ -121,7 +111,7 @@ does not own the mount and never syncs for you.
   needs a `fetch()`-based smart-HTTP client and is a separate ticket. Native
   jj _can_ open these repos (`jj debug init-simple` creates the same shape).
   Upstream calls the Simple backend a testing backend and does not promise
-  on-disk format stability; the `vendor/jj` pin is what freezes the format.
+  on-disk format stability. Test existing repositories before upgrading the module.
 - **Auto-init.** `snapshot` initializes a repo at the workspace root if none
   exists. `NodeJj` fails in a directory that is not a workspace.
 - **Synchronous and on the calling thread.** Each operation runs the wasm to
@@ -141,3 +131,20 @@ does not own the mount and never syncs for you.
 
 See the [kernel reference](../../docs/pages/api/kernel.md), which owns the closed
 host service list this contract is one slot of.
+
+## Verify the browser module
+
+From `packages/jj`, run `pnpm run check:wasm`. It validates the exported
+WebAssembly file and compares its SHA-256 digest with the pinned digest.
+Success prints `Verified flows_jj.wasm`. The package build runs the same
+check. If the file is missing or damaged, restore `wasm/flows_jj.wasm` from
+the same Git revision as the package.
+
+The Rust workspace, `vendor/jj` submodule and
+[build script](https://github.com/smithersai/flows-proto/blob/67e52446e85bbf52f425d815b082dcdc096b5125/crates/flows-jj/build-wasm.mjs)
+live in `smithersai/flows-proto`. To reproduce the module, use that revision
+with the submodule initialized and the pinned Rust toolchain on
+`x86_64-unknown-linux-gnu`. Run `node crates/flows-jj/build-wasm.mjs --verify`
+from the root of **flows-proto**. When importing an updated module here,
+update the source link, digest in `scripts/check-wasm.mjs`, and third-party
+notices together.

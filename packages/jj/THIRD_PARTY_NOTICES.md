@@ -5,6 +5,9 @@ reproduced to satisfy the terms of the licenses those components are
 distributed under. They are in addition to, and do not replace, this
 package's own `LICENSE` (MIT).
 
+Rust source paths and build instructions below refer to the
+[flows-proto workspace](https://github.com/smithersai/flows-proto/tree/67e52446e85bbf52f425d815b082dcdc096b5125).
+
 `wasm/flows_jj.wasm` is a `wasm32-wasip1` reactor module built from
 `crates/flows-jj` (`cargo build --release --target wasm32-wasip1 --package
 flows-jj`). That crate statically links `jj-lib` — vendored as the

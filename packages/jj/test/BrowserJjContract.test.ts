@@ -6,43 +6,27 @@
  * the browser-specific reload-survival property (a second instantiation over
  * the same tree sees the first's snapshots).
  *
- * The artifact is committed at `packages/jj/wasm/flows_jj.wasm` and built by
- * `pnpm --filter @smthrs/jj run build:wasm` (delegating to
- * `crates/flows-jj/build-wasm.mjs`). When it is absent the suite skips —
- * loudly, so a missing artifact is never mistaken for passing coverage.
+ * The committed module is a required package asset.
  */
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as fsModule from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { fileURLToPath } from "node:url"
 import * as BrowserJj from "../src/browser/BrowserJj.ts"
 import { Jj } from "../src/Jj.ts"
 import { rootedSyncFs } from "./RootedSyncFs.ts"
 
-const wasmPath = fileURLToPath(new URL("../wasm/flows_jj.wasm", import.meta.url))
-const wasmBytes: Uint8Array | undefined = fsModule.existsSync(wasmPath)
-  ? new Uint8Array(fsModule.readFileSync(wasmPath))
-  : undefined
+const wasmBytes = Uint8Array.from(fsModule.readFileSync(new URL("../wasm/flows_jj.wasm", import.meta.url)))
 
-if (wasmBytes === undefined) {
-  // eslint-disable-next-line no-console
-  console.warn(
-    "[BrowserJjContract] packages/jj/wasm/flows_jj.wasm is not built — the real-artifact "
-      + "contract suite is SKIPPED. Build it with `pnpm --filter @smthrs/jj run build:wasm` "
-      + "(requires the rust wasm32-wasip1 toolchain and crates/flows-jj)."
-  )
-}
-
-describe.skipIf(wasmBytes === undefined)("BrowserJj over flows_jj.wasm", () => {
+describe("BrowserJj over flows_jj.wasm", () => {
   let host = ""
   let jj: Jj
   const timeout = 60_000
 
   const layer = () =>
     BrowserJj.layer({
-      wasm: wasmBytes!,
+      wasm: wasmBytes,
       fs: rootedSyncFs(host),
       root: "/repo",
       onStderr: (text) => {

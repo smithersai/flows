@@ -10,8 +10,7 @@
  * Each scenario builds its own temp-dir repo so no test depends on another's
  * mutations. The compiled module is shared — compilation is the expensive
  * part; instantiation per layer is cheap and is itself part of what several
- * tests exercise. When the artifact is absent the suite skips loudly, same as
- * the contract suite.
+ * tests exercise.
  */
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
@@ -19,24 +18,12 @@ import type { PlatformError } from "effect/PlatformError"
 import * as fsModule from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
 import * as BrowserJj from "../src/browser/BrowserJj.ts"
 import * as WasiPreview1 from "../src/browser/WasiPreview1.ts"
 import { isJjError, Jj, type JjError, type JjFailure } from "../src/Jj.ts"
 import { rootedSyncFs } from "./RootedSyncFs.ts"
 
-const wasmPath = fileURLToPath(new URL("../wasm/flows_jj.wasm", import.meta.url))
-const wasmBytes: Uint8Array<ArrayBuffer> | undefined = fsModule.existsSync(wasmPath)
-  ? new Uint8Array(fsModule.readFileSync(wasmPath))
-  : undefined
-
-if (wasmBytes === undefined) {
-  // eslint-disable-next-line no-console
-  console.warn(
-    "[BrowserJjWasmEdgeCases] packages/jj/wasm/flows_jj.wasm is not built — the edge-case "
-      + "suite is SKIPPED. Build it with `pnpm --filter @smthrs/jj run build:wasm`."
-  )
-}
+const wasmBytes = Uint8Array.from(fsModule.readFileSync(new URL("../wasm/flows_jj.wasm", import.meta.url)))
 
 /** The frozen ABI export surface, for the raw double-init exchange. */
 interface RawAbi {
@@ -50,13 +37,13 @@ interface RawAbi {
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-describe.skipIf(wasmBytes === undefined)("BrowserJj edge cases over flows_jj.wasm", () => {
+describe("BrowserJj edge cases over flows_jj.wasm", () => {
   const timeout = 120_000
   const hosts: Array<string> = []
   let module: WebAssembly.Module
 
   beforeAll(async () => {
-    module = await WebAssembly.compile(wasmBytes!)
+    module = await WebAssembly.compile(wasmBytes)
   })
 
   afterAll(() => {
