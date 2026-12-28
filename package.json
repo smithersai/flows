@@ -16,8 +16,8 @@
     "test": "pnpm --workspace-concurrency=2 --recursive exec vitest --run --coverage.enabled=false",
     "build": "pnpm --workspace-concurrency=2 --recursive --if-present run build",
     "circular": "pnpm --workspace-concurrency=2 --recursive --if-present run circular",
-    "test:exports": "node --test scripts/workspace-exports.test.mjs",
-    "verify": "pnpm run check && pnpm run test && pnpm run build && pnpm run circular && pnpm run browser && pnpm run test:exports",
+    "test:exports": "node --test scripts/workspace-exports.test.mjs scripts/test-workspace.test.mjs",
+    "verify": "pnpm run check && node scripts/test-workspace.mjs && pnpm run build && pnpm run circular && pnpm run browser && pnpm run test:exports",
     "docs:build": "vocs build"
   },
   "devDependencies": {

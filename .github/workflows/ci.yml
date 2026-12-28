@@ -26,3 +26,12 @@ jobs:
         with:
           tool: jj-cli@0.39.0
       - run: pnpm run verify
+        env:
+          FLOWS_EVIDENCE: ${{ runner.temp }}/flows-cases.json
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: flows-cases-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/flows-cases.json
+          if-no-files-found: error
+          retention-days: 14
