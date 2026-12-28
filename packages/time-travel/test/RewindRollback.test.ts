@@ -293,6 +293,94 @@ describe("Rewind rollback parity row 4", () => {
 
 describe("Rewind protocol fault matrix", () => {
   for (
+    const { fault, cleanup } of [
+      { fault: "snapshot", cleanup: "ok" },
+      { fault: "restore", cleanup: "ok" },
+      { fault: "snapshot", cleanup: "handler failure" },
+      { fault: "restore", cleanup: "workspace failure" }
+    ] as const
+  ) {
+    it.effect(`rolls back each receipt once on jj ${fault} failure (cleanup: ${cleanup})`, () =>
+      Effect.gen(function*() {
+        const initialRecords = [
+          ...records(),
+          stored(3, EffectBoundary.eventType, { version: 1, effect: crossed("later", "send", "irreversible") })
+        ]
+        const store = MemoryTimeTravelStore.make({
+          records: initialRecords,
+          snapshots: [{ runId: "run", frame, changeId: "target" }]
+        })
+        const runs = makeRuns(runRow())
+        const calls: Array<string> = []
+        const registry = yield* EffectHandlerRegistry.make([{
+          kind: "send",
+          tier: "irreversible",
+          requiresIdempotencyKey: false,
+          residue: () => "message residue",
+          revert: (effect) =>
+            Effect.sync(() => {
+              calls.push(`revert:${effect.id}`)
+              return effect.id
+            }),
+          rollback: (_effect, receipt) =>
+            Effect.gen(function*() {
+              calls.push(`rollback:${receipt}`)
+              if (cleanup === "handler failure" && receipt === "send") {
+                return yield* Effect.fail(error("compensation_failed", "provider rollback failed"))
+              }
+            })
+        }])
+        const jj = Jj.makeNoop({
+          snapshot: () =>
+            Effect.gen(function*() {
+              calls.push("snapshot")
+              if (fault === "snapshot") {
+                return yield* Effect.fail(Jj.jjError({ code: "not_installed", method: "snapshot" }))
+              }
+              return { changeId: "current" }
+            }),
+          restore: (changeId) =>
+            Effect.gen(function*() {
+              calls.push(`restore:${changeId}`)
+              if (changeId === "target" || cleanup === "workspace failure") {
+                return yield* Effect.fail(Jj.jjError({ code: "conflict", method: "restore" }))
+              }
+            })
+        })
+
+        const failure = yield* Effect.flip(
+          provide(Rewind.rewind({ runId: "run", frame, owner, auditId: "audit-jj" }), { store, runs, jj, registry })
+        )
+
+        expect(calls).toEqual([
+          "revert:later",
+          "revert:send",
+          "snapshot",
+          ...(fault === "restore" ? ["restore:target", "restore:current"] : []),
+          "rollback:send",
+          "rollback:later"
+        ])
+        expect(failure.code).toBe("compensation_failed")
+        expect(failure.message).toContain(
+          fault === "snapshot" ? "could not snapshot current jj state" : "could not restore jj state target"
+        )
+        if (cleanup !== "ok") {
+          expect(failure.message).toContain("rollback failed")
+          expect(failure.cause).toMatchObject({ rewind: expect.anything(), rollback: expect.anything() })
+        }
+        expect(runs.state()).toEqual(runRow())
+        expect(store.state().records).toEqual(initialRecords)
+        expect(store.state().archived).toEqual([])
+        expect(store.state().receipts).toEqual([])
+        expect(store.state().audits).toMatchObject([{
+          id: "audit-jj",
+          status: "failed",
+          detail: { phase: cleanup === "ok" ? "rolled_back" : "terminal_failure", failure: failure.message }
+        }])
+      }))
+  }
+
+  for (
     const scenario of [
       { failAt: "writeAudit", auditStatus: undefined },
       { failAt: "updateAudit", auditStatus: "in_progress" },
@@ -354,7 +442,7 @@ describe("Rewind protocol fault matrix", () => {
       expect(store.state().audits[0]).toMatchObject({ status: "failed", detail: { phase: "rolled_back" } })
     }))
 
-  it.effect("accepts an empty continuation page, terminates, and derives the default audit id", () =>
+  it.effect("accepts an empty final page and derives the default audit id", () =>
     Effect.gen(function*() {
       const store = MemoryTimeTravelStore.make({ records: [stored(0, "baseline", {})] })
       const runs = makeRuns(runRow())
@@ -372,7 +460,7 @@ describe("Rewind protocol fault matrix", () => {
               entries: () =>
                 Effect.sync(() => {
                   pages += 1
-                  return { entries: [], hasMore: true }
+                  return { entries: [], hasMore: false }
                 })
             })
           }
@@ -382,6 +470,83 @@ describe("Rewind protocol fault matrix", () => {
       expect(pages).toBe(1)
       expect(result.auditId).toMatch(/^run:rewind:rollback-owner:\d+:0$/)
       expect(store.state().audits).toMatchObject([{ id: result.auditId, status: "completed" }])
+    }))
+
+  it.effect("rejects an empty continuation hiding an irreversible effect after a valid suffix page", () =>
+    Effect.gen(function*() {
+      const initialRecords = [
+        stored(0, "baseline", {}),
+        stored(1, "suffix", {}),
+        stored(2, EffectBoundary.eventType, { version: 1, effect: crossed("send", "send", "irreversible") })
+      ]
+      const store = MemoryTimeTravelStore.make({ records: initialRecords })
+      const runs = makeRuns(runRow())
+      const source = makeJournal(store)
+      const journal = Journal.makeNoop({
+        entries: (options) =>
+          options.after === 1 ? Effect.succeed({ entries: [], hasMore: true }) : source.entries(options)
+      })
+
+      const failure = yield* Effect.flip(
+        provide(
+          Rewind.rewind({ runId: "run", frame, owner, pageSize: 1 }),
+          { store, runs, jj: makeJj().service, journal }
+        )
+      )
+
+      expect(failure).toMatchObject({ code: "invalid", message: "journal suffix pagination did not advance for run" })
+      expect(runs.state()).toEqual(runRow())
+      expect(store.state().records).toEqual(initialRecords)
+      expect(store.state().archived).toEqual([])
+      expect(store.state().receipts).toEqual([])
+      expect(store.state().audits).toMatchObject([{ status: "failed", detail: { phase: "rolled_back" } }])
+    }))
+
+  it.effect("stops before compensation or archive when a detached child lookup fails", () =>
+    Effect.gen(function*() {
+      const detached = { ...edge, attached: false, childRunId: "child" }
+      const store = MemoryTimeTravelStore.make({
+        records: records(),
+        edges: [detached],
+        snapshots: [{ runId: "run", frame, changeId: "target" }]
+      })
+      const cause = new RunStore.RunStoreError({
+        code: "persistence_failed",
+        method: "get",
+        message: "child lookup unavailable",
+        cause: "get"
+      })
+      const runs = makeRuns(runRow(), {
+        get: (runId) => runId === detached.childRunId ? Effect.fail(cause) : Effect.succeed(runRow())
+      })
+      const jj = makeJj()
+      const reverted: Array<string> = []
+      const registry = yield* EffectHandlerRegistry.make([{
+        kind: "send",
+        tier: "irreversible",
+        requiresIdempotencyKey: false,
+        residue: () => "message residue",
+        revert: (effect) => Effect.sync(() => reverted.push(effect.id)),
+        rollback: () => Effect.void
+      }])
+
+      const failure = yield* Effect.flip(
+        provide(Rewind.rewind({ runId: "run", frame, owner }), { store, runs, jj: jj.service, registry })
+      )
+
+      expect(failure).toMatchObject({ code: "unknown", message: "read detached child failed" })
+      expect(failure.cause).toBe(cause)
+      expect(reverted).toEqual([])
+      expect(jj.pointer()).toBe("current")
+      expect(runs.state()).toEqual(runRow())
+      expect(store.state().records).toEqual(records())
+      expect(store.state().archived).toEqual([])
+      expect(store.state().receipts).toEqual([])
+      expect(store.state().edges).toEqual([detached])
+      expect(store.state().audits).toMatchObject([{
+        status: "failed",
+        detail: { phase: "rolled_back", warnings: [] }
+      }])
     }))
 
   it.effect("reads every non-empty suffix page before archiving history", () =>

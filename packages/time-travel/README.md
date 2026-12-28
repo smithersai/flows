@@ -35,6 +35,12 @@ finish at that frame resume as running attempts without a future result.
 If a rewind reuses a sequence already in the SQL archive, the store refuses
 the conflicting write and keeps both the archived event and the live event.
 
+Rewind fails with `invalid` if a journal page is empty and reports
+`hasMore: true`, even at frame zero. A confirmed missing detached child
+produces a warning. Other child lookup errors fail with `unknown`. Both
+failures stop rewind before compensation, workspace restore, or truncation.
+Retry once the journal or run store can supply the complete history.
+
 `Replay`, `Fork`, `Rewind`, `Retry`, `Recovery`, `Compensation`, and
 `EffectHandlerRegistry` are internal machinery under `src/internal/`, blocked at
 the package `exports` map. Recovery is never a call: building `TimeTravel.layer`

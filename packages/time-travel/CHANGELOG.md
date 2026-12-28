@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- Roll back each handler receipt once if a rewind cannot snapshot or restore
+  the workspace. Record any cleanup failure in the audit.
+- Reject empty pages that promise more journal history. Stop rewind on a
+  detached child lookup error unless the store confirms the child is missing.
 - Kept child histories with the run that spawned them when a fork rewinds.
 - Rebuilt unfinished attempts from evidence available at the fork frame.
 - Removed stale snapshot anchors during truncation in both stores.

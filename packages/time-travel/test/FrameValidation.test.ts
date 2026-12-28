@@ -77,7 +77,7 @@ const journal = Journal.makeNoop({
     })
 })
 
-const makeHarness = () => {
+const makeHarness = (source = journal) => {
   const store = MemoryTimeTravelStore.make({
     records: entries.map((entry) => ({
       runId: entry.runId,
@@ -106,7 +106,7 @@ const makeHarness = () => {
         Layer.succeed(TimeTravelStore)(store),
         Layer.succeed(RunStore.RunStore)(runs),
         Layer.succeed(Journal.Journal)({
-          ...journal,
+          ...source,
           emitDurable: (input) =>
             Effect.sync(() => {
               writes += 1
@@ -289,7 +289,29 @@ describe("public TimeTravel frame validation edges", () => {
 
       expect(pages).toBe(1)
       expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) {
+        expect(Cause.squash(exit.cause)).toMatchObject({ code: "invalid" })
+      }
       expect(harness.claims()).toBe(0)
+    }))
+
+  it.effect("refuses an empty continuation at frame zero before claiming or truncating the run", () =>
+    Effect.gen(function*() {
+      const harness = makeHarness(Journal.makeNoop({
+        entries: () => Effect.succeed({ entries: [], hasMore: true })
+      }))
+      const before = harness.store.state()
+      const exit = yield* rewind(harness, { lineageId: "run/root", seq: 0 })
+
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) {
+        expect(Cause.squash(exit.cause)).toMatchObject({
+          code: "invalid",
+          message: "journal validation pagination did not advance for run"
+        })
+      }
+      expect(harness.claims()).toBe(0)
+      expect(harness.store.state()).toEqual(before)
     }))
 
   it.effect("maps a journal outage during validation to a typed unknown failure", () =>

@@ -272,15 +272,18 @@ export const compensate = (
 
 /**
  * Snapshots the current jj state and restores the target pointer after tier-3
- * compensation. Failure restores the pre-rewind pointer and rolls back all
- * handler receipts before returning.
+ * compensation. By default this rolls back handlers on snapshot failure
+ * and also restores the original pointer on restore failure. When supplied,
+ * rollbackOwner handles both steps and receives the workspace receipt
+ * before the first restore attempt.
  *
  * @since 0.1.0
  * @category compensation
  */
 export const restoreWorkspace = (
   plan: Plan,
-  handlerReceipts: ReadonlyArray<RollbackReceipt>
+  handlerReceipts: ReadonlyArray<RollbackReceipt>,
+  rollbackOwner?: { readonly recordWorkspace: (workspace: WorkspaceReceipt) => void }
 ): Effect.Effect<Result, TimeTravelError, EffectHandlerRegistry | Jj> =>
   Effect.gen(function*() {
     yield* assertExecutable(plan)
@@ -292,11 +295,12 @@ export const restoreWorkspace = (
       return yield* Effect.fail(error("compensation_failed", "target jj pointer was not resolved during preflight"))
     }
 
+    const rollbackOnFailure = rollbackOwner === undefined ? rollbackHandlers(registry, handlerReceipts) : Effect.void
     return yield* Effect.uninterruptible(
       Effect.gen(function*() {
         const currentExit = yield* Effect.exit(jj.snapshot("flows rewind pre-restore"))
         if (Exit.isFailure(currentExit)) {
-          const handlerRollback = yield* Effect.exit(rollbackHandlers(registry, handlerReceipts))
+          const handlerRollback = yield* Effect.exit(rollbackOnFailure)
           return yield* Effect.fail(
             error(
               "compensation_failed",
@@ -312,10 +316,13 @@ export const restoreWorkspace = (
           currentChangeId: currentExit.value.changeId,
           targetChangeId: plan.targetChangeId!
         }
+        rollbackOwner?.recordWorkspace(workspace)
         const restoreExit = yield* Effect.exit(jj.restore(workspace.targetChangeId))
         if (Exit.isFailure(restoreExit)) {
-          const workspaceRollback = yield* Effect.exit(jj.restore(workspace.currentChangeId))
-          const handlerRollback = yield* Effect.exit(rollbackHandlers(registry, handlerReceipts))
+          const workspaceRollback = rollbackOwner === undefined
+            ? yield* Effect.exit(jj.restore(workspace.currentChangeId))
+            : Exit.void
+          const handlerRollback = yield* Effect.exit(rollbackOnFailure)
           return yield* Effect.fail(
             error(
               "compensation_failed",

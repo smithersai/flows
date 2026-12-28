@@ -270,7 +270,7 @@ export const validate = (options: {
           if (lineage === undefined || lineage === options.frame.lineageId) atFrame = true
         }
       }
-      if (!page.hasMore || page.entries.length === 0) break
+      if (!page.hasMore) break
       const previous = after ?? -1
       if (pageTail === undefined || pageTail <= previous) {
         return yield* Effect.fail(
@@ -326,7 +326,7 @@ const readSuffix = (
         Effect.mapError((cause) => error("unknown", `could not read suffix for ${runId}`, cause))
       )
       entries.push(...page.entries)
-      if (!page.hasMore || page.entries.length === 0) return entries
+      if (!page.hasMore) return entries
       const next = page.entries.reduce((tail, entry) => entry.seq > tail ? entry.seq : tail, after)
       if (next <= after) {
         return yield* Effect.fail(error("invalid", `journal suffix pagination did not advance for ${runId}`))
@@ -409,12 +409,14 @@ const assessChildren = (
     const warnings: Array<DetachedChildWarning> = []
     const cancellable: Array<ChildPlan> = []
     for (const edge of edges) {
-      const child = yield* Effect.option(
-        runs.get(edge.childRunId).pipe(
-          Effect.mapError((cause) => runStoreFailure("read detached child", cause))
+      const child = yield* runs.get(edge.childRunId).pipe(
+        Effect.catch((cause) =>
+          cause.code === "not_found_row"
+            ? Effect.succeed(undefined)
+            : Effect.fail(runStoreFailure("read detached child", cause))
         )
       )
-      if (child._tag === "None") {
+      if (child === undefined) {
         warnings.push({
           childRunId: edge.childRunId,
           parentSeq: edge.parentSeq,
@@ -422,7 +424,7 @@ const assessChildren = (
         })
         continue
       }
-      if (terminal(child.value.status)) {
+      if (terminal(child.status)) {
         warnings.push({
           childRunId: edge.childRunId,
           parentSeq: edge.parentSeq,
@@ -435,7 +437,7 @@ const assessChildren = (
           error("live_child", `live detached child ${edge.childRunId} blocks rewind`)
         )
       }
-      cancellable.push({ edge, row: child.value })
+      cancellable.push({ edge, row: child })
     }
     return { warnings, cancellable }
   })
@@ -646,7 +648,13 @@ export const rewind = (
               compensation = { handlerReceipts }
               yield* runHook(options, "compensate-effects")
 
-              compensation = yield* Compensation.restoreWorkspace(plan, handlerReceipts)
+              // Capture the original pointer before jj can mutate the workspace.
+              // The protocol's single rollback handles both jj and the receipts.
+              yield* Compensation.restoreWorkspace(plan, handlerReceipts, {
+                recordWorkspace: (workspace) => {
+                  compensation = { handlerReceipts, workspace }
+                }
+              })
               yield* runHook(options, "restore-workspace")
               detail = {
                 ...detail,
