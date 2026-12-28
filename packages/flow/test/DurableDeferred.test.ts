@@ -547,8 +547,9 @@ describe("DurableDeferred", () => {
     }).pipe(Effect.provide(layer))
   })
 
-  effect("raceAll returns the first result and replays it from the persisted exit", () => {
+  effect("raceAll skips an early failure and replays the first success", () => {
     let attempts = 0
+    let failures = 0
     const Step = Action.make("DurableDeferred/raceAll/step", {
       payload: { id: Schema.String },
       success: Schema.String,
@@ -566,7 +567,12 @@ describe("DurableDeferred", () => {
       success: Schema.String,
       error: Schema.String,
       effects: [
-        Effect.sync(() => {
+        Effect.suspend(() => {
+          failures++
+          return Effect.fail("early")
+        }),
+        Effect.gen(function*() {
+          yield* Effect.yieldNow
           attempts++
           return "fast"
         }),
@@ -586,6 +592,7 @@ describe("DurableDeferred", () => {
     return Effect.gen(function*() {
       expect(yield* flow.execute({ id: "r" })).toBe("fast/fast")
       // the second call reads the persisted race exit instead of racing again
+      expect(failures).toBe(1)
       expect(attempts).toBe(1)
     }).pipe(Effect.provide(layer))
   })

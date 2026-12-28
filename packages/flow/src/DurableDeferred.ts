@@ -274,7 +274,8 @@ export const into: {
 
 /**
  * Runs effects as a durable race, returning a previously persisted result when
- * present or completing a named deferred with the first result.
+ * present or completing a named deferred with the first success. If every
+ * branch fails, the deferred records the terminal failure.
  *
  * @category racing
  * @since 4.0.0

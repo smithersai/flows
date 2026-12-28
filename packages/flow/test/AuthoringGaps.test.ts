@@ -138,27 +138,24 @@ describe("Action.idempotencyKey", () => {
       expect(new Set(concurrent).size).toBe(2)
     }))
 
-  effect("combines the declaration name with parent-scope precedence over the attempt", () =>
+  effect("prefers an explicit parent scope over the attempt", () =>
     Effect.gen(function*() {
-      const withBoth = yield* Action.idempotencyKey("offer", {
-        includeAttempt: true,
-        parentScope: "queue:parent"
-      }).pipe(
-        Effect.provideService(Action.CurrentAttempt, 7),
-        Effect.provideService(FlowRuntime.FlowInstance, makeInstance(Host, "attempt-parent"))
-      )
-      const parentOnly = yield* Action.idempotencyKey("renamed diagnostic", {
-        parentScope: "queue:parent"
-      }).pipe(
-        Effect.provideService(FlowRuntime.FlowInstance, makeInstance(Host, "attempt-parent"))
-      )
-      const attemptOnly = yield* Action.idempotencyKey("offer", { includeAttempt: true }).pipe(
-        Effect.provideService(Action.CurrentAttempt, 7),
-        Effect.provideService(FlowRuntime.FlowInstance, makeInstance(Host, "attempt-parent"))
-      )
+      const parentScope = "queue:parent"
+      const withBoth = yield* withInstance(Action.idempotencyKey("offer", { parentScope, includeAttempt: true }))
+      const parentOnly = yield* withInstance(Action.idempotencyKey("offer", { parentScope }))
+      const attemptOnly = yield* withInstance(Action.idempotencyKey("offer", { includeAttempt: true }))
 
-      expect(withBoth).not.toBe(parentOnly)
-      expect(attemptOnly).not.toBe(parentOnly)
+      expect(withBoth).toBe(parentOnly)
+      expect(withBoth).not.toBe(attemptOnly)
+    }).pipe(Effect.provideService(Action.CurrentAttempt, 7)))
+
+  effect("distinguishes declaration names within the same parent scope", () =>
+    Effect.gen(function*() {
+      const parentScope = "queue:parent"
+      const offer = yield* withInstance(Action.idempotencyKey("offer", { parentScope }))
+      const renamed = yield* withInstance(Action.idempotencyKey("renamed diagnostic", { parentScope }))
+
+      expect(offer).not.toBe(renamed)
     }))
 })
 

@@ -9,8 +9,9 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 
 /**
- * A flow execution was requested without either a caller-selected
- * execution ID or an opt-in flow idempotency key.
+ * The default source could not derive an execution ID from the payload.
+ * This defect occurs before the runtime starts a run. A caller-supplied
+ * `executionId` or a declared `idempotencyKey` bypasses the default source.
  *
  * @category errors
  * @since 0.1.0

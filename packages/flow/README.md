@@ -186,8 +186,7 @@ const Verdict = Action.make("review", {
 })
 
 // Flow.make: payload fields (or a struct schema), success/error schemas, the
-// required pure body, and an optional idempotencyKey for deterministic
-// execution IDs.
+// required pure body, and an optional idempotencyKey to identify runs by PR.
 const Review = Flow.make("Review", {
   payload: { pr: Schema.String },
   success: Schema.String,
@@ -208,9 +207,8 @@ const ReviewHandler = Layer.mergeAll(
   Interpreter.layer(Review)
 ).pipe(Layer.provideMerge(Action.layerImplementations))
 
-// Run and observe. execute needs an executionId unless the flow declares
-// idempotencyKey (Review does, so it may be omitted); discard: true
-// returns the execution ID without waiting.
+// Review derives its execution ID from the flow tag and the PR number.
+// With discard: true, execute returns that ID without waiting for completion.
 const run = Effect.gen(function*() {
   const executionId = yield* Review.executionId({ pr: "42" })
   const started = yield* Review.execute({ pr: "42" }, { discard: true })
@@ -234,8 +232,13 @@ successful effect if the enclosing flow later fails, and `Flow.intoResult` /
 `Flow.wrapActionResult` convert
 handler effects to `Flow.Result` values (serialized via `Flow.Result`,
 `Flow.ResultEncoded`, `Flow.Complete.Schema`, and `Flow.Suspended`).
-Executing without an execution ID or idempotency key fails with
-`Flow.ExecutionIdRequired`.
+`execute` uses the caller's `executionId` first. If you omit it, the flow
+derives an ID from its tag and declared `idempotencyKey` when available.
+Otherwise it uses `Flow.CurrentExecutionIds`. The default source gives the
+same ID to repeated calls with the same flow tag and canonical encoded
+payload. If it cannot derive an ID, the effect dies with
+`Flow.ExecutionIdRequired` before calling the runtime. Hosts can provide a
+different source with `Flow.layerExecutionIds`.
 
 Registering a behavior under a flow tag is the runtime's own seam and stays
 internal to this package: a flow has one behavior and it is the body, so there
@@ -313,7 +316,7 @@ const Approval = DurableDeferred.make("Approval", {
 // an effect "into" it so its exit completes the deferred durably.
 const awaitApproval = DurableDeferred.await(Approval)
 const computed = DurableDeferred.into(Effect.succeed(true), Approval)
-// raceAll races effects durably, persisting the first exit:
+// raceAll persists the first success. If every branch fails, it persists the failure.
 const winner = DurableDeferred.raceAll({
   name: "first-answer",
   success: Schema.Boolean,

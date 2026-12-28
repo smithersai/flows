@@ -14,7 +14,8 @@ import type { Action, Any } from "./Action.ts"
 
 /**
  * Runs a non-empty collection of actions as a durable race and returns the
- * first completed success or failure using unioned success and error schemas.
+ * first success. The race fails when all actions fail. Both outcomes use
+ * the union of the corresponding action schemas.
  *
  * @category racing
  * @since 4.0.0

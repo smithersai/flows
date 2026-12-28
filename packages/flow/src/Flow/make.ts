@@ -220,9 +220,10 @@ type PayloadSchemaOf<Payload extends Schema.Struct.Fields | AnyStructSchema> = P
   : Payload
 
 /**
- * Creates a durable flow definition with schemas, annotations, a required pure
- * body, and either caller-selected execution IDs or opt-in deterministic IDs
- * derived from the flow tag and idempotency key.
+ * Creates a durable flow definition with schemas, annotations and a required
+ * pure body. When the caller omits `executionId`, the flow derives an ID from
+ * its tag and declared `idempotencyKey` or, if no key is declared, asks
+ * `CurrentExecutionIds` for one.
  *
  * The `body` is the flow's one behavior, evaluated at plan time only. A flow
  * with nothing to plan is a category error under

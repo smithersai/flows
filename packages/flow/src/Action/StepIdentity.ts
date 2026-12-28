@@ -118,8 +118,8 @@ export interface AllocationIdentity {
  * The object form is caller-owned material, so it can carry values canonical
  * serialization rejects (`Date`, `undefined`, class instances, `Redacted`);
  * the failure surfaces as the typed `SchemaError` (issue #151), never
- * as a thrown defect. The string and absent forms
- * are total — the first overload keeps their error channel `never`.
+ * as a thrown defect. The public signature includes `Schema.SchemaError`
+ * even when `idempotency` is a string or absent.
  *
  * @since 0.1.0
  * @category derivations
