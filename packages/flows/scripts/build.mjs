@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process"
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
-import { dirname, resolve } from "node:path"
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
 
@@ -40,6 +40,19 @@ for (const file of filesWithExtension(resolve(packageRoot, "dist/cjs"), ".js")) 
       "$1.js$2"
     )
   )
+}
+
+// TypeScript reads a declaration's module format from the nearest package.json,
+// so the CommonJS entry needs its own copies. Both trees sit at the same depth,
+// which keeps the declaration maps' relative source paths valid.
+const esmRoot = resolve(packageRoot, "dist/esm")
+const cjsRoot = resolve(packageRoot, "dist/cjs")
+for (const extension of [".d.ts", ".d.ts.map"]) {
+  for (const file of filesWithExtension(esmRoot, extension)) {
+    const target = resolve(cjsRoot, relative(esmRoot, file))
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(file, target)
+  }
 }
 
 mkdirSync(resolve(packageRoot, "dist/cjs"), { recursive: true })
