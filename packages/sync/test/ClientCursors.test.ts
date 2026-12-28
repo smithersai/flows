@@ -27,7 +27,7 @@ const entry = (id: string, sequence: number) =>
     meta: null
   })
 
-const stubClient = (read: () => Effect.Effect<SyncProtocol.ReadResponse>) =>
+const stubClient = (read: (request: SyncProtocol.ReadRequest) => Effect.Effect<SyncProtocol.ReadResponse>) =>
   Effect.runSync(SyncClient.make({
     client: {
       "Sync.Read": read,
@@ -98,6 +98,24 @@ describe("SyncClient cursors", () => {
         { runId: "mid", afterSeq: 1 },
         { runId: "zeta", afterSeq: 0 }
       ])
+    }))
+
+  it.effect("resumes each run from the later of the supplied and acknowledged cursors", () =>
+    Effect.gen(function*() {
+      const scope = { _tag: "Workspace" } as const
+      const client = stubClient(({ cursors }) => {
+        const entries = cursors.length === 0
+          ? [entry("a", 5), entry("b", 10)]
+          : cursors.map(({ afterSeq, runId }) => entry(runId, afterSeq + 1))
+        return Effect.succeed({ entries, cursors: [], done: true })
+      })
+
+      yield* client.subscribe({ scope, cursors: [] }).pipe(Stream.take(2), Stream.runDrain)
+      const cursors = [{ runId: runId("a"), afterSeq: seq(10) }, { runId: runId("b"), afterSeq: seq(5) }]
+      const resumed = yield* client.subscribe({ scope, cursors }).pipe(Stream.take(2), Stream.runCollect)
+
+      expect(Array.from(resumed, (row) => [row.runId, row.seq])).toEqual([["a", 11], ["b", 11]])
+      expect(yield* client.cursors).toEqual([{ runId: "a", afterSeq: 11 }, { runId: "b", afterSeq: 11 }])
     }))
 
   it.effect("carries acknowledged cursors into a later subscription so entries are not re-delivered", () =>

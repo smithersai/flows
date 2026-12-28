@@ -224,7 +224,11 @@ export const make = ({ client, maxFrameBytes = defaultMaxFrameBytes }: {
     const subscribe = (options: SubscribeOptions): Stream.Stream<JournalEvent.Entry, SyncError | SyncGapError> =>
       Stream.unwrap(Effect.gen(function*() {
         const cursor = cursorMap(options.cursors)
-        for (const [runId, afterSeq] of yield* Ref.get(acknowledged)) cursor.set(runId, afterSeq)
+        // A caller can resume from a checkpoint newer than this client's last delivery.
+        for (const [runId, afterSeq] of yield* Ref.get(acknowledged)) {
+          const requested = cursor.get(runId)
+          if (requested === undefined || afterSeq > requested) cursor.set(runId, afterSeq)
+        }
 
         const snapshot = (): WorkspaceCursor => canonicalCursors(cursor)
 

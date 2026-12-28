@@ -80,6 +80,9 @@ const program = Effect.gen(function*() {
 per-run cursors. The client requests each new page after consuming the
 previous one. If you stop mid-page, save the result of `yield* client.cursors`
 with your projection and pass those cursors to `subscribe` on restart.
+For each run, the client resumes after the higher of the supplied sequence
+and the last sequence it delivered. For example, if the client delivered
+through 5 and you supply 10, the next read starts after 10.
 
 A non-contiguous journal sequence is valid. `SyncGapError`
 means the server skipped beyond the interval covered by the client's cursor.
