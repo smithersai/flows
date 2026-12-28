@@ -13,13 +13,7 @@ const test = testEffect(counterLayer)
 const unitTest = testEffect(TestLayers.unit(EngineSubject.layerNoop()))
 
 describe("Vitest", () => {
-  it.effect("runs Effect test bodies", () => Effect.sync(() => expect(true).toBe(true)))
-
-  it.effect("surfaces failed Effects as test failures", () =>
-    Effect.gen(function*() {
-      const exit = yield* Effect.exit(Effect.fail("expected failure"))
-      expect(exit._tag).toBe("Failure")
-    }))
+  it.effect.fails("surfaces failed Effects as test failures", () => Effect.fail(new Error("expected failure")))
 
   test.effect("adjusts virtual time", () =>
     Effect.gen(function*() {
@@ -29,20 +23,27 @@ describe("Vitest", () => {
       expect(after - before).toBe(1_000)
     }))
 
-  test.scoped("runs scoped finalizers", () =>
-    Effect.gen(function*() {
-      const ref = yield* Counter
-      yield* Effect.addFinalizer(() => Ref.set(ref.ref, 1))
-      yield* Ref.update(ref.ref, (value) => value + 10)
-    }))
+  test.scoped("runs finalizers after the test body completes", () => {
+    expect.assertions(2)
+    return Effect.gen(function*() {
+      const { ref } = yield* Counter
+      expect(yield* Ref.get(ref)).toBe(0)
+      yield* Effect.addFinalizer(() =>
+        Effect.gen(function*() {
+          expect(yield* Ref.get(ref)).toBe(10)
+        })
+      )
+      yield* Ref.set(ref, 10)
+    })
+  })
 
-  test.effect("builds a fresh environment per test (no shared layer state)", () =>
-    Effect.gen(function*() {
-      const counter = yield* Counter
-      // The previous test mutated its Counter; a fresh layer build per test
-      // means this test observes the initial value, not the mutation.
-      expect(yield* Ref.get(counter.ref)).toBe(0)
-    }))
+  // Both registrations reuse the same Effect. Either order must start at zero.
+  const increment = Effect.gen(function*() {
+    const { ref } = yield* Counter
+    expect(yield* Ref.updateAndGet(ref, (n) => n + 1)).toBe(1)
+  })
+  test.effect("accepts a direct Effect body", increment)
+  test.effect("builds a fresh layer for a body factory", () => increment)
 
   unitTest.effect("provides the deterministic Host, Journal, and Engine bundle", () =>
     Effect.gen(function*() {
