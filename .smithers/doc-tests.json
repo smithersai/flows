@@ -1,0 +1,7 @@
+{
+  "README.md": [
+    "packages/artifacts/test/ArtifactSweep.test.ts",
+    "packages/artifacts/test/Artifacts.test.ts",
+    "packages/artifacts/test/CacheProtocol.test.ts"
+  ]
+}

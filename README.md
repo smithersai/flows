@@ -44,3 +44,15 @@ pnpm run verify
 
 CI type-checks, tests, builds, and checks circular dependencies for every
 package. npm publishing is intentionally not part of this repository's CI.
+
+## Tested behavior
+
+A cache gateway can include a nested path and a custom port. The [protocol tests](packages/artifacts/test/CacheProtocol.test.ts) check that requests preserve the configured prefix. The [inventory tests](packages/artifacts/test/ArtifactSweep.test.ts) check that a store with no published artifacts reports an empty inventory.
+
+Run the linked tests from the repository root after installing dependencies.
+
+```sh
+pnpm --dir packages/artifacts exec vitest run --maxWorkers=1 --coverage.enabled=false test/ArtifactSweep.test.ts test/Artifacts.test.ts test/CacheProtocol.test.ts
+```
+
+If you change a linked test, update this page in the same change. [How Smithers checks the links](https://github.com/smithersai/action/blob/2c1ef951d3fdb397325333f7c3a26429e5a315af/docs/impact.md)
