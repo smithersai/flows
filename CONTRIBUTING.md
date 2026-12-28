@@ -14,7 +14,8 @@ pnpm run docs:build
 ```
 
 `verify` runs the TypeScript checks, tests, builds, circular dependency checks,
-and browser check in order. Rerun just the failing step while debugging.
+browser checks, and published export checks in order. Run `pnpm run test:exports`
+after `pnpm run build` to compare release targets with the files on disk.
 The workspace test command disables coverage. To collect coverage, run the
 individual package's coverage script where available.
 
