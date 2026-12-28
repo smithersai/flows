@@ -28,6 +28,14 @@ Authorization is fail-closed along two boundaries:
 pnpm add @smthrs/sync
 ```
 
+## Bootstrap page limits
+
+The client starts with a limit of 256 entries per read. If the server returns
+`frame_too_large`, the client halves the limit and retries from the same cursor.
+It keeps the smaller limit for the rest of that bootstrap. A refusal at one
+entry propagates to the caller. The client still rejects any received page
+that exceeds its own byte limit before advancing the cursor.
+
 ## Public API
 
 The root exports these namespaces, also available from matching

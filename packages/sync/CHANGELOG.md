@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- The sync client retries bootstrap reads with fewer entries when a server
+  rejects a page that exceeds its byte limit.
+
 - The sync client now reads the next bootstrap page from the last consumed
   position. Previously it could deliver the preceding page twice.
 

@@ -53,6 +53,65 @@ const id = runId("failures")
 const scope = { _tag: "Run", runId: id } as const
 
 describe("SyncClient failure paths", () => {
+  it.effect("shrinks a refused bootstrap page without skipping or replaying entries", () =>
+    Effect.gen(function*() {
+      const reads: Array<SyncProtocol.ReadRequest> = []
+      const client = stubClient({
+        read: (request) => {
+          reads.push(request)
+          if (request.limit > 128) {
+            return Effect.fail(new SyncError({ code: "frame_too_large", message: "page too large" }))
+          }
+          const after = request.cursors[0]?.afterSeq
+          return Effect.succeed({
+            entries: [entry("failures", after === 2 ? 5 : 9)],
+            cursors: [],
+            done: after !== 2
+          })
+        }
+      })
+      const cursors = [{ runId: id, afterSeq: seq(2) }]
+      const entries = yield* client.subscribe({ scope, cursors }).pipe(Stream.take(2), Stream.runCollect)
+      expect(Array.from(entries, (row) => row.seq)).toEqual([5, 9])
+      expect(reads).toEqual([
+        { scope, cursors, limit: 256 },
+        { scope, cursors, limit: 128 },
+        { scope, cursors: [{ runId: id, afterSeq: 5 }], limit: 128 }
+      ])
+      expect(yield* client.cursors).toEqual([{ runId: id, afterSeq: 9 }])
+    }))
+
+  it.effect("stops shrinking when one bootstrap entry exceeds the server budget", () =>
+    Effect.gen(function*() {
+      const limits: Array<number> = []
+      const failure = new SyncError({ code: "frame_too_large", message: "entry too large" })
+      const client = stubClient({
+        read: ({ limit }) => {
+          limits.push(limit)
+          return Effect.fail(failure)
+        }
+      })
+      const error = yield* client.subscribe({ scope, cursors: [] }).pipe(Stream.runDrain, Effect.flip)
+      expect(error).toBe(failure)
+      expect(limits).toEqual([256, 128, 64, 32, 16, 8, 4, 2, 1])
+      expect(yield* client.cursors).toEqual([])
+    }))
+
+  it.effect("propagates other bootstrap refusals on the first attempt", () =>
+    Effect.gen(function*() {
+      let attempts = 0
+      const failure = new SyncError({ code: "closed", message: "closed" })
+      const client = stubClient({
+        read: () => {
+          attempts++
+          return Effect.fail(failure)
+        }
+      })
+      const error = yield* client.subscribe({ scope, cursors: [] }).pipe(Stream.runDrain, Effect.flip)
+      expect(error).toBe(failure)
+      expect(attempts).toBe(1)
+    }))
+
   it.effect("fails with a gap error when a frame starts beyond the covered cursor", () =>
     Effect.gen(function*() {
       const client = stubClient({

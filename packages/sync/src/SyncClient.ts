@@ -20,6 +20,7 @@ import {
   defaultMaxFrameBytes,
   encodedByteLength,
   type EntriesFrame,
+  type ReadResponse,
   type Scope,
   type WorkspaceCursor
 } from "./SyncProtocol.ts"
@@ -308,15 +309,27 @@ export const make = ({ client, maxFrameBytes = defaultMaxFrameBytes }: {
             Stream.retry(reconnectPolicy)
           )
 
+        // The server bounds the whole page by bytes. Retry the same position
+        // with fewer entries, keeping the smaller limit for this subscription.
+        let pageLimit = 256
+        const readPage = (): Effect.Effect<ReadResponse, SyncError> =>
+          client["Sync.Read"]({
+            scope: options.scope,
+            cursors: snapshot(),
+            limit: pageLimit,
+            ...(options.capability === undefined ? {} : { capability: options.capability })
+          }).pipe(
+            Effect.mapError(transportError),
+            Effect.catch((error) => {
+              if (error.code !== "frame_too_large" || pageLimit === 1) return Effect.fail(error)
+              pageLimit /= 2
+              return readPage()
+            })
+          )
+
         const bootstrap = (): Stream.Stream<JournalEvent.Entry, SyncError | SyncGapError> =>
           Stream.unwrap(
-            client["Sync.Read"]({
-              scope: options.scope,
-              cursors: snapshot(),
-              limit: 256,
-              ...(options.capability === undefined ? {} : { capability: options.capability })
-            }).pipe(
-              Effect.mapError(transportError),
+            readPage().pipe(
               Effect.map((response) => {
                 const pageBytes = entriesByteLength(response.entries)
                 if (pageBytes > maxFrameBytes) return Stream.fail(oversized(pageBytes, maxFrameBytes))
