@@ -83,7 +83,12 @@ const program = Effect.gen(function*() {
 retries. Rejected and dropped admissions may consume either sequence, so gaps
 are valid. Pages and streams on this journal instance pause before earlier
 queued entries until they settle. Call `flush` before reading the complete
-local history. The standalone example uses `emitDurableUnfenced`. For owned
+local history. A checkpoint covering a pending entry fails with
+`checkpoint_invalid`. Call `flush` outside the transaction, rebuild the
+snapshot from the settled history, and retry. Automatic compaction defers
+capture while that prefix is pending.
+
+The standalone example uses `emitDurableUnfenced`. For owned
 runs pass the current owner to `emitDurable(input, owner)`.
 
 `@smthrs/run-store`'s `RunStore` and `AttemptStore` (with `DurableEngineState`

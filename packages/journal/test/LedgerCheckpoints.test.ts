@@ -45,6 +45,27 @@ withHistory("a checkpoint may follow its entry inside the same transaction", (j)
     }))
     expect(Option.getOrThrow(yield* j.latestCheckpoint(run))).toEqual(saved)
   }))
+withHistory("a manual checkpoint cannot skip an earlier queued entry", (j) =>
+  Effect.gen(function*() {
+    const target = yield* j.transact(Effect.gen(function*() {
+      yield* j.emitLossy(event(6, "queued"))
+      const later = yield* j.emitDurableUnfenced(event(7))
+      const result = yield* save(j, later.seq).pipe(Effect.match({
+        onFailure: (failure) => failure.code,
+        onSuccess: () => "saved"
+      }))
+      expect(result).toBe("checkpoint_invalid")
+      expect(Option.isNone(yield* j.latestCheckpoint(run))).toBe(true)
+      expect((yield* save(j, 5)).seq).toBe(5)
+      return later.seq
+    }))
+    yield* j.flush
+    const state = (yield* page(j)).entries.map((entry) => entry.seq)
+    expect(state).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
+    yield* save(j, target, state)
+    yield* trim(j, target)
+    expect(Option.getOrThrow(yield* j.latestCheckpoint(run)).state).toEqual(state)
+  }))
 withHistory("aborting a checkpoint replacement recovers the previous state", (j) =>
   Effect.gen(function*() {
     const original = yield* save(j, 3, "old")

@@ -155,6 +155,36 @@ describe("Journal.transact", () => {
       expect(yield* rowsOf(sql, run)).toHaveLength(0)
     })))
 
+  effect(
+    "discards a caught savepoint rollback from changes and producer retries",
+    () =>
+      withStack(Effect.gen(function*() {
+        const journal = yield* Journal
+        const sql = yield* Effect.service(SqlClient.SqlClient)
+        const run = runId("savepoint-rollback")
+        const subscription = yield* journal.changes
+        const retry = input(run, sourceId("driver"), "retry", {})
+        const rejection = new Rejected("nested failure")
+        yield* journal.transact(Effect.gen(function*() {
+          yield* journal.emitDurableUnfenced(input(run, sourceId("before"), "first", {}))
+          const failure = yield* journal.transact(Effect.gen(function*() {
+            yield* journal.emitDurableUnfenced(retry)
+            return yield* Effect.fail(rejection)
+          })).pipe(Effect.flip)
+          expect(failure).toBe(rejection)
+          yield* journal.transact(journal.emitDurableUnfenced(input(run, sourceId("after"), "last", {})))
+          expect(yield* PubSub.remaining(subscription)).toBe(0)
+        }))
+        expect((yield* rowsOf(sql, run)).map((row) => row.event_type)).toEqual(["first", "last"])
+        expect(yield* PubSub.remaining(subscription)).toBe(2)
+        expect((yield* PubSub.take(subscription)).eventType).toBe("first")
+        expect((yield* PubSub.take(subscription)).eventType).toBe("last")
+        expect((yield* journal.emitLossy(retry))._tag).toBe("Accepted")
+        yield* journal.flush
+        expect((yield* rowsOf(sql, run)).map((row) => row.event_type)).toEqual(["first", "last", "retry"])
+      }))
+  )
+
   effect("reports a storage failure as a journal error", () =>
     withStack(Effect.gen(function*() {
       const journal = yield* Journal

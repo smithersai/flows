@@ -499,8 +499,9 @@ export interface Service {
    * The write shares `transact`'s discipline: it runs through the same
    * `DurableWriter`, so inside an open `transact` it joins the caller's
    * transaction as a savepoint and rolls back with it. `options.seq` must
-   * name a committed entry and must lie above the run's compaction floor;
-   * otherwise the write fails with `checkpoint_invalid`. Re-checkpointing an
+   * name a committed entry above the run's compaction floor with no local
+   * queued entries pending through that sequence. Otherwise the write fails
+   * with `checkpoint_invalid`. Re-checkpointing an
    * uncompacted `seq` replaces its state — last writer wins.
    *
    * The write is fenced on the run's persisted ownership, exactly as

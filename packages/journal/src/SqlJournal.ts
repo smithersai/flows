@@ -1224,11 +1224,8 @@ export const layer = (
                 (cause) => Effect.fail(error("sink_failed", "journal transaction failed", cause))
               )
             )
-          // A nested transact is a savepoint of the enclosing one; the
-          // outermost owner of the list publishes for all of them.
-          if (Option.isSome(enclosing)) {
-            return write(effect)
-          }
+          // An outer transaction can catch a savepoint rollback and still
+          // commit. Transfer only successful savepoints to its list.
           const settlements: Array<Effect.Effect<void>> = []
           return Effect.uninterruptibleMask((restore) =>
             restore(write(
@@ -1237,7 +1234,14 @@ export const layer = (
                 return Effect.provideService(effect, Settlements, settlements)
               })
             )).pipe(
-              Effect.tap(() => Effect.forEach(settlements, (settlement) => settlement, { discard: true }))
+              Effect.tap(() => {
+                if (Option.isSome(enclosing)) {
+                  return Effect.sync(() => {
+                    for (const settlement of settlements) enclosing.value.push(settlement)
+                  })
+                }
+                return Effect.forEach(settlements, (settlement) => settlement, { discard: true })
+              })
             )
           )
         })
@@ -1388,6 +1392,13 @@ export const layer = (
               return yield* Effect.fail(error(
                 "checkpoint_invalid",
                 `checkpoint sequence ${checkpointOptions.seq} names no committed entry of run ${checkpointOptions.runId}`
+              ))
+            }
+            // Waiting here would hold the writer needed to close the gap.
+            if (barrier(checkpointOptions.runId, -1) <= checkpointOptions.seq) {
+              return yield* Effect.fail(error(
+                "checkpoint_invalid",
+                `run ${checkpointOptions.runId} has a pending entry through sequence ${checkpointOptions.seq}`
               ))
             }
             const floor = yield* compactionFloor(checkpointOptions.runId)
@@ -1570,6 +1581,8 @@ export const layer = (
             return
           }
           const upTo = Number(last) as Seq
+          // Keep the threshold armed until the pending prefix settles.
+          if (barrier(runId, -1) <= upTo) return
           const captured = yield* policy.capture(runId, upTo)
           // The policy is the journal's OWN post-commit maintenance, not a
           // caller's mutating entrypoint: it owns no run and holds no fence,

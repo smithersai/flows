@@ -1,15 +1,19 @@
 import { expect, it } from "@effect/vitest"
 import { DurableWriter, type Service as WriterService } from "@smthrs/database/DurableWriter"
 import * as TestDatabase from "@smthrs/database/test/TestDatabase"
-import { Deferred, Effect, Layer } from "effect"
-import { Journal } from "../src/Journal.ts"
+import { Deferred, Effect, Layer, Option } from "effect"
+import { Journal, type Service } from "../src/Journal.ts"
 import * as Migrations from "../src/Migrations.ts"
 import * as SqlJournal from "../src/SqlJournal.ts"
-import { event, page, run, seq } from "./LedgerFixtures.ts"
+import { event, other, page, run, seq } from "./LedgerFixtures.ts"
 
 // Hold just the first batch before its transaction begins, leaving the
 // database free for the intervening durable append.
-function heldWriter(ready: Deferred.Deferred<void>, release: Deferred.Deferred<void>) {
+function heldWriter(
+  ready: Deferred.Deferred<void>,
+  release: Deferred.Deferred<void>,
+  compaction?: SqlJournal.CompactionPolicy
+) {
   const gate = Layer.effect(
     DurableWriter,
     Effect.map(DurableWriter, (writer) => {
@@ -26,8 +30,38 @@ function heldWriter(ready: Deferred.Deferred<void>, release: Deferred.Deferred<v
     })
   )
   const database = Layer.provideMerge(gate, Layer.provideMerge(Migrations.layer, TestDatabase.layer))
-  return SqlJournal.layer({ capacity: 8, overflow: "reject" }).pipe(Layer.provide(database))
+  return SqlJournal.layer({ capacity: 8, overflow: "reject", compaction }).pipe(Layer.provide(database))
 }
+
+it.effect("automatic capture cannot skip an earlier queued entry", () => {
+  const ready = Deferred.makeUnsafe<void>(), release = Deferred.makeUnsafe<void>()
+  const captures: Array<string> = []
+  let journal: Service
+  const layer = heldWriter(ready, release, {
+    entryThreshold: 1,
+    capture: (id) => {
+      captures.push(id)
+      return Effect.map(page(journal, id), (result) => result.entries.map((entry) => entry.seq))
+    }
+  })
+  return Effect.gen(function*() {
+    journal = yield* Journal
+    yield* journal.emitLossy(event(0, "queued"))
+    yield* Deferred.await(ready)
+    yield* journal.emitDurableUnfenced(event(1))
+    yield* journal.emitDurableUnfenced(event(0, "one", other))
+    expect(captures).toEqual([other])
+    expect(Option.isNone(yield* journal.latestCheckpoint(run))).toBe(true)
+    yield* Deferred.succeed(release, undefined)
+    yield* journal.flush
+    expect(captures).toEqual([other, run])
+    expect(Option.getOrThrow(yield* journal.latestCheckpoint(run))).toMatchObject({ seq: 1, state: [0, 1] })
+  }).pipe(
+    Effect.ensuring(Deferred.succeed(release, undefined)),
+    Effect.provide(layer),
+    Effect.scoped
+  )
+})
 
 it.effect("a cursor skipping the pending coordinate can read a later committed event", () => {
   const ready = Deferred.makeUnsafe<void>(), release = Deferred.makeUnsafe<void>()

@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Discarded rolled-back savepoint entries from journal notifications and producer deduplication.
+- Prevented manual and automatic checkpoints from skipping earlier queued entries on the same journal.
 - Counted lossy queue evictions, dropped admissions and failed batch records separately from emission receipts.
 
 - Prevented concurrent journal admissions from blocking writes inside open transactions.
