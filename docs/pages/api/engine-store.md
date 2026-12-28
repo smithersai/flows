@@ -37,9 +37,9 @@ The only `DurableWriter` backing shipped here is `node:sqlite`.
 | --- | --- | --- |
 | `Options` | interface | `owner.hostId`, `journalSource`, `isAlive`, optional `clockFireRetryPolicy` |
 | `make` | constructor | builds the engine from the required services |
-| `layer` | layer | the same as a `Layer` |
+| `layer` | layer | provides `FlowRuntime` and `SnapshotBoundary` |
 
-Required services: `Journal`, `RunStore`, `AttemptStore`, `CacheStore`, `DurableEngineState`, kernel `Jj`, `StepBoundary`, [`OwnerIdentity`](#owneridentity), and a `Scope`. [`WorkspaceSandbox`](#workspacesandbox) and its `EffectDispatcher` are optional; when present, `make` resolves them here and re-provides them onto the engine's own fiber, which does not carry the store's layer context.
+Required services: `Journal`, `RunStore`, `AttemptStore`, `CacheStore`, `DurableEngineState`, kernel `Jj`, `StepBoundary`, `Crypto`, [`OwnerIdentity`](#owneridentity), and a `Scope`. [`WorkspaceSandbox`](#workspacesandbox) and its `EffectDispatcher` are optional; when present, `make` resolves them here and re-provides them onto the engine's own fiber, which does not carry the store's layer context.
 
 `clockFireRetryPolicy` is optional and defaults to exponential from 100ms capped at 30s, forever, which is the same option shape as the engine's `suspendedRetryPolicy`.
 
@@ -181,7 +181,8 @@ The unwired core default is strict.
 | `OwnerIdentity` | service tag | `@smthrs/engine-store/OwnerIdentity` |
 | `Service` | interface | `ownerId(hostId)` mints the `OwnerId` this incarnation fences with |
 | `make` | constructor | from an implementation |
-| `makeDefault`, `layer` | default implementation | the platform's process id where one exists, a `Random`-drawn incarnation number where none does, paired with a `crypto.randomUUID` nonce |
+| `makeIncarnation(pid, crypto)` | constructor | uses the supplied process ID or draws an incarnation number when it is undefined |
+| `layer` | layer | supplies the host process ID when available and requires the Effect `Crypto` service |
 | `layerConstant` | layer | pins a whole `OwnerId`, for a test or a host that derives ownership from a lease it already holds |
 
 Minting an owner id is nondeterminism against the host, so it sits behind a port rather than in the composition. That is what makes this package browser-bundleable: the module carries no Node binding, reading `process?.pid` off `globalThis` instead.
