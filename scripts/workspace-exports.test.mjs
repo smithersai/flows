@@ -16,6 +16,19 @@ const packages = readdirSync(root)
 
 assert.ok(packages.length > 0, "No publishable packages found")
 
+test("the README installs the published Node SDK with its matching Effect peer", () => {
+  // The published guide pins these together. This checkout's Effect RC is incompatible.
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8")
+  const command = readme.match(/^pnpm add .+$/m)?.[0]
+  assert.ok(command, "Missing pnpm install example")
+  const specs = command.split(/\s+/).slice(2).filter((arg) => !arg.startsWith("-"))
+  assert.deepEqual(specs.sort(), [
+    "@smthrs/flows@1.0.0-rc.31",
+    "@smthrs/platform-node@1.0.0-rc.31",
+    "effect@4.1.1"
+  ])
+})
+
 test("a package name identifies a single workspace", () => {
   const names = new Set()
   for (const { dir, manifest } of packages) {

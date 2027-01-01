@@ -10,12 +10,20 @@ applications intentionally remain outside it.
 
 ## Install
 
-Node.js 22.19 or newer is required. The packages are pre-1.0 and currently pin
-`effect` to `4.0.0-rc.108`.
+The [Smithers monorepo](https://github.com/smithersai/smithers/tree/main/packages/smithers/flows)
+publishes the npm SDK. In a new project with Node.js 22.19 or newer, install
+the SDK, its Node adapter and the Effect version they support together.
 
 ```sh
-pnpm add @smthrs/flows effect@4.0.0-rc.108
+pnpm add --save-exact @smthrs/platform-node@1.0.0-rc.31 @smthrs/flows@1.0.0-rc.31 effect@4.1.1
 ```
+
+Try [Change a flow and keep the work](https://github.com/smithersai/smithers/blob/8fcd736712933c738ad38033672e5ccb4725e314/packages/smithers/flows/docs/guides/change-a-flow-and-keep-the-work.md).
+After creating the two example files, run `node fix.ts --plan`. You should see
+`2 steps planned. Nothing has run.`
+
+If pnpm reports an unmet Effect peer, check all three versions above.
+The `effect@4.0.0-rc.108` pin belongs to [this checkout](#development).
 
 `@smthrs/canonical` is maintained in its own
 [repository](https://github.com/smithersai/effect-cannonical) and is consumed as an
