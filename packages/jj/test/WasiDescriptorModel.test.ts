@@ -123,3 +123,20 @@ it("a descriptor crossing the i32 sign boundary keeps its identity on subsequent
     expect(h.call("fd_tell", high, 0)).toBe(Errno.badf)
     expect(h.read(next | 0, [1])).toBe("b")
   }))
+
+for (const flags of [8, 9]) { // TRUNC with and without CREAT
+  for (const rights of [64n, 66n]) { // write-only and read-write
+    it(`truncates at open and appends at write with oflags=${flags}, rights=${rights}`, () =>
+      withFile((h) => {
+        const fd = h.open("file", flags, 3, rights, 1)
+        expect(h.file()).toBe("")
+        expect(h.tell(fd)).toBe(0n)
+        const other = h.open()
+        expect(h.write(other, ["XY"])).toBe(2)
+        expect(h.write(fd, ["Z"])).toBe(1)
+        expect(h.file()).toBe("XYZ")
+        expect(h.tell(fd)).toBe(3n)
+        expect(h.tell(other)).toBe(2n)
+      }))
+  }
+}

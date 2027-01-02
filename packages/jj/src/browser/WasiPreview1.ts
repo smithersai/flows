@@ -799,7 +799,9 @@ export const make = (options: WasiPreview1Options): WasiPreview1 => {
       if (o.creat && !o.existing) fs.closeSync(openCreate(path, "wx", o.excl))
       return fs.openSync(path, "r")
     }
-    if (o.append) return fs.openSync(path, o.read ? "a+" : "a")
+    // Node's append modes preserve existing bytes. Let the truncating open
+    // run first when requested. fd_write applies the descriptor's append flag.
+    if (o.append && !o.trunc) return fs.openSync(path, o.read ? "a+" : "a")
     if (o.creat) {
       if (o.trunc) return fs.openSync(path, o.excl ? (o.read ? "wx+" : "wx") : o.read ? "w+" : "w")
       if (!o.existing) return openCreate(path, o.read ? "wx+" : "wx", o.excl)
